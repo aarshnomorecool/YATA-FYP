@@ -86,10 +86,24 @@ def _update_status_progressively(stop_event: threading.Event, live: Live, prefix
 
 
 class LLMClient:
-    DEFAULT_MODEL = "qwen/qwen3.5-122b-a10b"
+    # The qwen/* family previously used here has been retired from NVIDIA's
+    # catalog entirely (confirmed via GET /v1/models -- zero qwen/* entries
+    # remain, and requesting them returns HTTP 410 Gone). Verified against a
+    # live API key on 2026-09-26: llama-3.2-11b-vision-instruct answered
+    # text-only prompts correctly and reliably (5/5 test calls, despite the
+    # "vision" name). nemotron-3-nano-omni is reasoning-capable but returned
+    # 503 "worker request limit reached" on 2 of 3 attempts in the same
+    # session -- kept only as a secondary, not the default, until it proves
+    # more stable.
+    DEFAULT_MODEL = "meta/llama-3.2-11b-vision-instruct"
     MODEL_FALLBACKS = {
+        # Historical .env files may still pin one of these retired models --
+        # redirect them to the current default automatically.
+        "qwen/qwen3.5-122b-a10b": DEFAULT_MODEL,
         "qwen/qwen2.5-coder-32b-instruct": DEFAULT_MODEL,
         "qwen/qwen3-coder-480b-a35b-instruct": DEFAULT_MODEL,
+        # And if the current default itself ever becomes unavailable.
+        DEFAULT_MODEL: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     }
     execution_mode = "nvidia_assisted"
     fallback_message_printed = False
@@ -387,7 +401,17 @@ class LLMClient:
 
     def _looks_end_of_life_error(self, error_message: str) -> bool:
         lowered = error_message.lower()
-        return "end of life" in lowered or "no longer available" in lowered
+        return (
+            "end of life" in lowered
+            or "no longer available" in lowered
+            # "410 Client Error: Gone" -- NVIDIA's actual signal when a model
+            # has been removed from the catalog entirely.
+            or "410" in lowered
+            or " gone" in lowered
+            # NVIDIA's 404 shape when this account has no entitlement for a
+            # model that does still exist -- same remedy: try another model.
+            or "not found for account" in lowered
+        )
 
     def _format_exception(self, exc: Exception) -> str:
         if APIStatusError is not None and isinstance(exc, APIStatusError):

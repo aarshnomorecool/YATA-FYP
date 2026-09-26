@@ -106,10 +106,21 @@ class ChatSession:
         self._trim_history()
 
         payload = [{"role": "system", "content": self.system_prompt}, *self.messages]
-        response = self.llm.chat(messages=payload, fallback_text=self.unavailable_reason())
-        reply = response.content
+        # Empty fallback_text here on purpose: a key IS configured at this
+        # point, so if the call still fails, that's a real error (bad model,
+        # rate limit, network) -- not the "no key" case, and hiding it behind
+        # the same canned message would mislead someone who just fixed their
+        # .env into thinking they hadn't.
+        response = self.llm.chat(messages=payload, fallback_text="")
+        reply = response.content if response.success else self._format_error_reply(response.error)
         self.messages.append({"role": "assistant", "content": reply})
         return reply
+
+    def _format_error_reply(self, error: str | None) -> str:
+        return (
+            "The request to the LLM failed, so there's no real reply this turn.\n"
+            f"Underlying error: {error or 'unknown error'}"
+        )
 
     def _trim_history(self) -> None:
         max_messages = self.MAX_TURNS_KEPT * 2

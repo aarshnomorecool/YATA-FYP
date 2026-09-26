@@ -379,7 +379,7 @@ Containing:
 Default model:
 
 ```text
-qwen/qwen3.5-122b-a10b
+meta/llama-3.2-11b-vision-instruct
 ```
 
 Configure:
