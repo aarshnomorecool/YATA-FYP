@@ -298,7 +298,6 @@ class PathTraversalPatchStrategy(PatchStrategy):
         metadata = finding.metadata
         execute_line = int(metadata.get("execute_line", finding.line_number))
         end_execute_line = int(metadata.get("end_execute_line", execute_line))
-        func_name = str(metadata.get("func_name", "open"))
         call_src = str(metadata.get("call_src", ""))
         first_arg_src = str(metadata.get("first_arg_src", ""))
 

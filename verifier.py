@@ -480,5 +480,3 @@ class Referee:
         spec.loader.exec_module(module)
         return module
 
-
-Verifier = Referee

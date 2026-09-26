@@ -135,10 +135,6 @@ class LLMClient:
         self.llm_requests = 0
         self.llm_time = 0.0
 
-    @property
-    def average_request_time(self) -> float:
-        return self.llm_time / self.llm_requests if self.llm_requests > 0 else 0.0
-
     def generate(
         self,
         *,

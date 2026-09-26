@@ -5,7 +5,6 @@ import json
 import shutil
 import sys
 import time
-import re
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -163,8 +162,6 @@ class RepositoryRunSummary:
 
 
 def assess_entrypoint(args: argparse.Namespace, repository_roots: list[Path] | None = None) -> int:
-    start_time_all = time.time()
-
     banner = """
 ██╗   ██╗ █████╗ ████████╗ █████╗ 
 ╚██╗ ██╔╝██╔══██╗╚══██╔══╝██╔══██╗
@@ -1365,26 +1362,6 @@ def _print_assessment_summary_pass(
     console.print(f"LLM Requests: {llm_requests}")
     console.print(f"LLM Time: {llm_time:.1f} seconds")
     console.print(f"Average Request: {avg_llm_response:.2f} seconds\n")
-
-
-def _print_suite_summary(summaries: list[RepositoryRunSummary]) -> None:
-    table = Table(title="YATA Security Assessment Summary")
-    table.add_column("Repository", style="cyan")
-    table.add_column("Vulnerabilities Found", justify="right")
-    table.add_column("Patches Generated", justify="right")
-    table.add_column("Verification Result", style="green")
-    table.add_column("Security Score", justify="right")
-
-    for summary in summaries:
-        table.add_row(
-            summary.repository_name,
-            str(summary.vulnerabilities_found),
-            str(summary.patches_generated),
-            summary.verification_result,
-            str(summary.security_score),
-        )
-
-    console.print(table)
 
 
 if __name__ == "__main__":

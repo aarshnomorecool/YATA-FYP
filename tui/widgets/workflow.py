@@ -5,7 +5,6 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Static
 
-from tui.state import Stage
 
 
 class WorkflowPipelineWidget(Widget):

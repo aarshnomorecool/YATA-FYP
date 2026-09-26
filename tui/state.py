@@ -86,10 +86,6 @@ class MissionState:
     def medium_count(self) -> int:
         return sum(1 for f in self.findings if str(f.get("severity", "")).upper() == "MEDIUM")
 
-    @property
-    def low_count(self) -> int:
-        return sum(1 for f in self.findings if str(f.get("severity", "")).upper() == "LOW")
-
     def add_log(self, message: str) -> None:
         self.log_messages.append(message)
         if len(self.log_messages) > 100:

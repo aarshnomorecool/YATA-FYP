@@ -53,6 +53,3 @@ class ReconProfile:
                 )
             )
         return cls(endpoints)
-
-    def endpoints_for(self, vulnerability_type: str) -> list[EndpointProfile]:
-        return [e for e in self.endpoints if e.vulnerability_type == vulnerability_type]

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import queue
 import sys
 import unittest
 from pathlib import Path
@@ -14,13 +12,11 @@ if hasattr(sys.stdout, "reconfigure"):
 from tui.app import YataTuiApp
 from tui.engine import AssessmentEngine
 from tui.screens.browser import FileBrowserScreen, looks_like_project
-from tui.screens.complete import CompleteScreen, make_score_bar
+from tui.screens.complete import CompleteScreen
 from tui.screens.evidence import EvidenceScreen
-from tui.screens.execution import ExecutionScreen
 from tui.screens.failure import FailureScreen
 from tui.screens.mission import MissionPreviewScreen
 from tui.screens.mode import ModeSelectScreen
-from tui.screens.review import HumanReviewScreen
 from tui.screens.scope import ScopeSelectScreen
 from tui.screens.target import TargetSelectScreen, detect_repo_metadata
 from tui.state import ExecutionMode, MissionState, ScopeType, Stage
