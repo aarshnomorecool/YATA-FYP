@@ -314,6 +314,18 @@ yata version
 
 Display version information.
 
+```bash
+yata chat <repository>
+```
+
+Chat with YATA about a repository. Runs a quick read-only scan for context,
+then opens a conversational Q&A loop grounded in what was found -- no
+patching or exploitation happens here, and (for now) the chat can't take any
+actions itself; it only discusses the snapshot it started with. Requires
+`NVIDIA_API_KEY` in `.env`; there's no offline fallback for open-ended
+conversation. The same chat is also reachable from the TUI's mission-complete
+screen, grounded in the assessment that just ran instead of a fresh scan.
+
 ---
 
 # Repository Memory
@@ -417,6 +429,7 @@ No functionality is lost.
 * HTML Reporting
 * Multi Repository Assessment
 * Multi-Language Support (JavaScript / Node.js, TypeScript)
+* Mission-Grounded Chat (CLI + TUI, read-only Q&A)
 
 ### Planned
 
@@ -426,6 +439,7 @@ No functionality is lost.
 * Watch Mode
 * Broader JS framework coverage (NestJS, Fastify, Koa) and additional sinks (`eval`, deserialization)
 * Additional languages (Java, Go, PHP, Ruby)
+* Agentic chat tools (live rescan, file reads, and eventually real exploitation tooling like nmap -- chat currently only sees a fixed snapshot, it can't act)
 
 ---
 

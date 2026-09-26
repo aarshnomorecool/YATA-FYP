@@ -409,6 +409,9 @@ def dispatch_command(args: argparse.Namespace) -> int:
     elif args.command == "help":
         from commands import help as help_cmd
         return help_cmd.run(args)
+    elif args.command == "chat":
+        from commands import chat
+        return chat.run(args)
     return 0
 
 
@@ -438,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     
-    subcommands = {"assess", "scan", "discover", "recon", "memory", "history", "report", "status", "version", "help", "tui"}
+    subcommands = {"assess", "scan", "discover", "recon", "memory", "history", "report", "status", "version", "help", "tui", "chat"}
     
     if not raw_args:
         raw_args = ["assess"]
@@ -509,6 +512,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # 9. tui
     tui_parser = subparsers.add_parser("tui", help="Launch the interactive YATA Security Mission Console")
     tui_parser.add_argument("target", nargs="?", default=None, help="Optional repository path to target directly")
+
+    # 10. chat
+    chat_parser = subparsers.add_parser("chat", help="Chat with YATA about a target repository")
+    chat_parser.add_argument("target", help="Repository path to ground the conversation in")
 
     args = parser.parse_args(raw_args)
 

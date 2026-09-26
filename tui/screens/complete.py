@@ -38,6 +38,7 @@ class CompleteScreen(Screen):
             yield OptionList(
                 Option("📄 VIEW AUDIT REPORT (Open generated report summary)", id="action:report"),
                 Option("🔍 VIEW FINDINGS (Examine healed and remaining weaknesses)", id="action:findings"),
+                Option("💬 CHAT ABOUT THIS ASSESSMENT (Ask YATA questions about it)", id="action:chat"),
                 Option("🔄 RETURN TO TARGET SELECTOR (Assess another repository)", id="action:return"),
                 Option("✖ EXIT YATA CONSOLE", id="action:exit"),
                 id="complete-options",
@@ -96,6 +97,8 @@ class CompleteScreen(Screen):
             self._toggle_report_view()
         elif opt_id == "action:findings":
             self._toggle_findings_view()
+        elif opt_id == "action:chat":
+            self.action_open_chat()
         elif opt_id == "action:return":
             self.action_return_target()
         elif opt_id == "action:exit":
@@ -140,6 +143,10 @@ class CompleteScreen(Screen):
 
     def action_confirm(self) -> None:
         self.query_one("#complete-options", OptionList).action_select()
+
+    def action_open_chat(self) -> None:
+        from tui.screens.chat import ChatScreen
+        self.app.push_screen(ChatScreen())
 
     def action_return_target(self) -> None:
         from tui.screens.target import TargetSelectScreen

@@ -146,6 +146,51 @@ class LLMClient:
         max_tokens: int = 700,
         request_type: str | None = None,
     ) -> LLMResponse:
+        messages: list[dict[str, str]] = []
+        if system_prompt.strip():
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": user_prompt})
+        return self._generate_from_messages(
+            messages,
+            fallback_text=fallback_text,
+            temperature=temperature,
+            top_p=top_p,
+            max_tokens=max_tokens,
+            request_type=request_type,
+        )
+
+    def chat(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        fallback_text: str = "",
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+        max_tokens: int = 900,
+    ) -> LLMResponse:
+        """Multi-turn variant of generate() for a standing conversation --
+        `messages` is the full history (system + alternating user/assistant
+        turns) rather than a single system+user pair. Shares the same
+        retry/fallback/telemetry plumbing as generate()."""
+        return self._generate_from_messages(
+            messages,
+            fallback_text=fallback_text,
+            temperature=temperature,
+            top_p=top_p,
+            max_tokens=max_tokens,
+            request_type="chat",
+        )
+
+    def _generate_from_messages(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        fallback_text: str,
+        temperature: float,
+        top_p: float,
+        max_tokens: int,
+        request_type: str | None,
+    ) -> LLMResponse:
         import time
         request_start_time = time.time()
         self.llm_requests += 1
@@ -169,6 +214,9 @@ class LLMClient:
                 console.print("HEALER      → Requesting patch generation...")
                 prefix = "HEALER      "
                 initial_text = "Generating secure patch..."
+            elif request_type == "chat":
+                prefix = "CHAT        "
+                initial_text = "Thinking..."
             else:
                 prefix = ""
                 initial_text = ""
@@ -193,8 +241,7 @@ class LLMClient:
             try:
                 response = self._invoke_model(
                     model_name=self.model,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
+                    messages=messages,
                     temperature=temperature,
                     top_p=top_p,
                     max_tokens=max_tokens,
@@ -206,8 +253,7 @@ class LLMClient:
                     try:
                         response = self._invoke_model(
                             model_name=replacement_model,
-                            system_prompt=system_prompt,
-                            user_prompt=user_prompt,
+                            messages=messages,
                             temperature=temperature,
                             top_p=top_p,
                             max_tokens=max_tokens,
@@ -281,18 +327,13 @@ class LLMClient:
         self,
         *,
         model_name: str,
-        system_prompt: str,
-        user_prompt: str,
+        messages: list[dict[str, str]],
         temperature: float,
         top_p: float,
         max_tokens: int,
     ) -> LLMResponse:
         if OpenAI is not None:
             client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=self.timeout)
-            messages = []
-            if system_prompt.strip():
-                messages.append({"role": "system", "content": system_prompt})
-            messages.append({"role": "user", "content": user_prompt})
             completion = client.chat.completions.create(
                 model=model_name,
                 messages=messages,
@@ -314,10 +355,7 @@ class LLMClient:
 
         payload = {
             "model": model_name,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+            "messages": messages,
             "temperature": temperature,
             "top_p": top_p,
             "max_tokens": max_tokens,
