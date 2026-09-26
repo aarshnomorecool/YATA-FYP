@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from attack_library import AttackLibrary
+from attack_library import AttackLibrary, build_pickle_rce_marker_payload
 from llm_client import LLMClient
 
 # Growable independently of what's wired into any RedAgent instance -- adding a
@@ -736,6 +736,398 @@ class PathTraversalDetector(VulnerabilityDetector):
         return ".resolve()" in normalized and "startswith(" in normalized and ("abort(" in normalized or "raise " in normalized)
 
 
+class CrossSiteScriptingDetector(VulnerabilityDetector):
+    vulnerability_type = "Cross-Site Scripting"
+    detector_id = "xss.ast-unescaped-fstring-response"
+    language = "python"
+
+    def scan(self, source_file: Path) -> list[VulnerabilityFinding]:
+        try:
+            source_text = source_file.read_text(encoding="utf-8")
+            tree = ast.parse(source_text)
+        except Exception:
+            return []
+
+        findings: list[VulnerabilityFinding] = []
+        lines = source_text.splitlines()
+        request_vars = _collect_request_vars(tree)
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Return) or node.value is None:
+                continue
+            if not isinstance(node.value, ast.JoinedStr):
+                continue
+
+            joined = node.value
+            has_html_marker = any(
+                isinstance(value, ast.Constant) and isinstance(value.value, str) and "<" in value.value
+                for value in joined.values
+            )
+            if not has_html_marker:
+                continue
+
+            tainted_names: list[str] = []
+            for value in joined.values:
+                if not isinstance(value, ast.FormattedValue):
+                    continue
+                inner = value.value
+                if self._is_escaped(inner):
+                    continue
+                if isinstance(inner, ast.Name) and inner.id in request_vars:
+                    tainted_names.append(inner.id)
+
+            if not tainted_names:
+                continue
+
+            line_number = getattr(node, "lineno", 1)
+            evidence = lines[line_number - 1].strip() if 0 <= line_number - 1 < len(lines) else ""
+            return_src = ast.get_source_segment(source_text, joined) or ""
+
+            findings.append(
+                VulnerabilityFinding(
+                    vulnerability_type=self.vulnerability_type,
+                    severity="MEDIUM",
+                    affected_file=str(source_file),
+                    line_number=line_number,
+                    exploit_payload="<script>alert('YATA_XSS')</script>",
+                    evidence=evidence,
+                    detector_id=self.detector_id,
+                    metadata={
+                        "execute_line": line_number,
+                        "end_execute_line": getattr(node, "end_lineno", line_number),
+                        "return_src": return_src,
+                        "tainted_names": tainted_names,
+                    },
+                )
+            )
+        return findings
+
+    def _is_escaped(self, node: ast.AST) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        func_name = _get_func_name(node.func)
+        return func_name is not None and func_name.split(".")[-1] == "escape"
+
+
+class ServerSideRequestForgeryDetector(VulnerabilityDetector):
+    vulnerability_type = "SSRF"
+    detector_id = "ssrf.ast-taint-outbound-request"
+    language = "python"
+
+    _HTTP_CALL_NAMES = {
+        "requests.get", "requests.post", "requests.head", "requests.put",
+        "requests.patch", "requests.delete", "requests.request",
+        "urlopen", "urllib.request.urlopen",
+    }
+
+    def scan(self, source_file: Path) -> list[VulnerabilityFinding]:
+        try:
+            source_text = source_file.read_text(encoding="utf-8")
+            tree = ast.parse(source_text)
+        except Exception:
+            return []
+
+        findings: list[VulnerabilityFinding] = []
+        lines = source_text.splitlines()
+        parent_map = _build_parent_map(tree)
+        request_vars = _collect_request_vars(tree)
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+
+            func_name = _get_func_name(node.func)
+            if func_name not in self._HTTP_CALL_NAMES:
+                continue
+
+            first_arg = None
+            if node.args:
+                first_arg = node.args[0]
+            else:
+                for kw in node.keywords:
+                    if kw.arg == "url":
+                        first_arg = kw.value
+                        break
+
+            if first_arg is None or not _is_request_derived(first_arg, request_vars):
+                continue
+
+            enclosing_func = _get_enclosing_function(node, parent_map)
+            if enclosing_func is not None and self._is_function_validated(enclosing_func, source_text):
+                continue
+
+            line_number = getattr(node, "lineno", 1)
+            evidence = lines[line_number - 1].strip() if 0 <= line_number - 1 < len(lines) else ""
+            call_src = ast.get_source_segment(source_text, node) or ""
+            first_arg_src = ast.get_source_segment(source_text, first_arg) or ""
+
+            findings.append(
+                VulnerabilityFinding(
+                    vulnerability_type=self.vulnerability_type,
+                    severity="CRITICAL",
+                    affected_file=str(source_file),
+                    line_number=line_number,
+                    exploit_payload="http://127.0.0.1/internal/secret",
+                    evidence=evidence,
+                    detector_id=self.detector_id,
+                    metadata={
+                        "execute_line": line_number,
+                        "end_execute_line": getattr(node, "end_lineno", line_number),
+                        "func_name": func_name,
+                        "call_src": call_src,
+                        "first_arg_src": first_arg_src,
+                    },
+                )
+            )
+        return findings
+
+    def _is_function_validated(self, func_node: ast.FunctionDef, source_text: str) -> bool:
+        func_src = ast.get_source_segment(source_text, func_node)
+        if not func_src:
+            return False
+        return "_yata_is_safe_url(" in func_src or "is_private" in func_src or "is_loopback" in func_src
+
+
+class ServerSideTemplateInjectionDetector(VulnerabilityDetector):
+    vulnerability_type = "Server-Side Template Injection"
+    detector_id = "ssti.ast-render-template-string"
+    language = "python"
+
+    def scan(self, source_file: Path) -> list[VulnerabilityFinding]:
+        try:
+            source_text = source_file.read_text(encoding="utf-8")
+            tree = ast.parse(source_text)
+        except Exception:
+            return []
+
+        findings: list[VulnerabilityFinding] = []
+        lines = source_text.splitlines()
+        request_vars = _collect_request_vars(tree)
+        template_assignments = self._find_fstring_assignments(tree)
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func_name = _get_func_name(node.func)
+            if func_name not in ("render_template_string", "flask.render_template_string"):
+                continue
+            if not node.args:
+                continue
+
+            first_arg = node.args[0]
+            joined: ast.JoinedStr | None = None
+            assign_node: ast.Assign | None = None
+            template_var: str | None = None
+
+            if isinstance(first_arg, ast.JoinedStr):
+                joined = first_arg
+            elif isinstance(first_arg, ast.Name) and first_arg.id in template_assignments:
+                assign_node = template_assignments[first_arg.id]
+                joined = assign_node.value  # type: ignore[assignment]
+                template_var = first_arg.id
+
+            if joined is None:
+                continue
+
+            tainted_names: list[str] = []
+            for value in joined.values:
+                if not isinstance(value, ast.FormattedValue):
+                    continue
+                inner = value.value
+                if self._is_escaped(inner):
+                    continue
+                if isinstance(inner, ast.Name) and inner.id in request_vars:
+                    tainted_names.append(inner.id)
+
+            if not tainted_names:
+                continue
+
+            line_number = getattr(node, "lineno", 1)
+            evidence = lines[line_number - 1].strip() if 0 <= line_number - 1 < len(lines) else ""
+            jinja_literal = self._build_jinja_literal(joined, tainted_names)
+
+            metadata: dict[str, object] = {
+                "call_line": line_number,
+                "end_call_line": getattr(node, "end_lineno", line_number),
+                "call_src": ast.get_source_segment(source_text, node) or "",
+                "template_expr_src": ast.get_source_segment(source_text, first_arg) or "",
+                "tainted_names": tainted_names,
+                "jinja_literal": jinja_literal,
+                "is_direct_arg": joined is first_arg,
+            }
+            if assign_node is not None and template_var is not None:
+                metadata["template_var"] = template_var
+                metadata["assign_line"] = getattr(assign_node, "lineno", line_number)
+                metadata["end_assign_line"] = getattr(assign_node, "end_lineno", metadata["assign_line"])
+
+            findings.append(
+                VulnerabilityFinding(
+                    vulnerability_type=self.vulnerability_type,
+                    severity="CRITICAL",
+                    affected_file=str(source_file),
+                    line_number=line_number,
+                    exploit_payload="{{7*7}}",
+                    evidence=evidence,
+                    detector_id=self.detector_id,
+                    metadata=metadata,
+                )
+            )
+        return findings
+
+    def _find_fstring_assignments(self, tree: ast.AST) -> dict[str, ast.Assign]:
+        assignments: dict[str, ast.Assign] = {}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.JoinedStr):
+                continue
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assignments[target.id] = node
+        return assignments
+
+    def _is_escaped(self, node: ast.AST) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        func_name = _get_func_name(node.func)
+        return func_name is not None and func_name.split(".")[-1] == "escape"
+
+    def _build_jinja_literal(self, joined: ast.JoinedStr, tainted_names: list[str]) -> str:
+        pieces: list[str] = []
+        for value in joined.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                pieces.append(value.value)
+            elif isinstance(value, ast.FormattedValue) and isinstance(value.value, ast.Name) and value.value.id in tainted_names:
+                pieces.append(f"{{{{ {value.value.id} }}}}")
+        return "".join(pieces)
+
+
+class OpenRedirectDetector(VulnerabilityDetector):
+    vulnerability_type = "Open Redirect"
+    detector_id = "open_redirect.ast-taint-redirect"
+    language = "python"
+
+    def scan(self, source_file: Path) -> list[VulnerabilityFinding]:
+        try:
+            source_text = source_file.read_text(encoding="utf-8")
+            tree = ast.parse(source_text)
+        except Exception:
+            return []
+
+        findings: list[VulnerabilityFinding] = []
+        lines = source_text.splitlines()
+        parent_map = _build_parent_map(tree)
+        request_vars = _collect_request_vars(tree)
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+
+            func_name = _get_func_name(node.func)
+            if func_name not in ("redirect", "flask.redirect"):
+                continue
+
+            first_arg = None
+            if node.args:
+                first_arg = node.args[0]
+            else:
+                for kw in node.keywords:
+                    if kw.arg == "location":
+                        first_arg = kw.value
+                        break
+
+            if first_arg is None or not _is_request_derived(first_arg, request_vars):
+                continue
+
+            enclosing_func = _get_enclosing_function(node, parent_map)
+            if enclosing_func is not None and self._is_function_validated(enclosing_func, source_text):
+                continue
+
+            line_number = getattr(node, "lineno", 1)
+            evidence = lines[line_number - 1].strip() if 0 <= line_number - 1 < len(lines) else ""
+            call_src = ast.get_source_segment(source_text, node) or ""
+            first_arg_src = ast.get_source_segment(source_text, first_arg) or ""
+
+            findings.append(
+                VulnerabilityFinding(
+                    vulnerability_type=self.vulnerability_type,
+                    severity="MEDIUM",
+                    affected_file=str(source_file),
+                    line_number=line_number,
+                    exploit_payload="http://evil-yata-test.example/phish",
+                    evidence=evidence,
+                    detector_id=self.detector_id,
+                    metadata={
+                        "execute_line": line_number,
+                        "end_execute_line": getattr(node, "end_lineno", line_number),
+                        "call_src": call_src,
+                        "first_arg_src": first_arg_src,
+                    },
+                )
+            )
+        return findings
+
+    def _is_function_validated(self, func_node: ast.FunctionDef, source_text: str) -> bool:
+        func_src = ast.get_source_segment(source_text, func_node)
+        if not func_src:
+            return False
+        return "_yata_is_safe_redirect(" in func_src
+
+
+class InsecureDeserializationDetector(VulnerabilityDetector):
+    vulnerability_type = "Insecure Deserialization"
+    detector_id = "deserialization.ast-taint-pickle-loads"
+    language = "python"
+
+    _PICKLE_CALL_NAMES = {"pickle.loads", "pickle.load"}
+
+    def scan(self, source_file: Path) -> list[VulnerabilityFinding]:
+        try:
+            source_text = source_file.read_text(encoding="utf-8")
+            tree = ast.parse(source_text)
+        except Exception:
+            return []
+
+        findings: list[VulnerabilityFinding] = []
+        lines = source_text.splitlines()
+        request_vars = _collect_request_vars(tree)
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+
+            func_name = _get_func_name(node.func)
+            if func_name not in self._PICKLE_CALL_NAMES:
+                continue
+            if not node.args:
+                continue
+
+            first_arg = node.args[0]
+            if not _is_request_derived(first_arg, request_vars):
+                continue
+
+            line_number = getattr(node, "lineno", 1)
+            evidence = lines[line_number - 1].strip() if 0 <= line_number - 1 < len(lines) else ""
+            call_src = ast.get_source_segment(source_text, node) or ""
+
+            findings.append(
+                VulnerabilityFinding(
+                    vulnerability_type=self.vulnerability_type,
+                    severity="CRITICAL",
+                    affected_file=str(source_file),
+                    line_number=line_number,
+                    exploit_payload=build_pickle_rce_marker_payload(),
+                    evidence=evidence,
+                    detector_id=self.detector_id,
+                    metadata={
+                        "execute_line": line_number,
+                        "end_execute_line": getattr(node, "end_lineno", line_number),
+                        "func_name": func_name,
+                        "call_src": call_src,
+                    },
+                )
+            )
+        return findings
+
+
 class RedAgent:
     def __init__(
         self,
@@ -744,7 +1136,17 @@ class RedAgent:
         detectors: list[VulnerabilityDetector] | None = None,
     ) -> None:
         self.llm = llm_client or LLMClient()
-        self.detectors = detectors or [SQLInjectionDetector(), HardcodedSecretDetector(), CommandInjectionDetector(), PathTraversalDetector()]
+        self.detectors = detectors or [
+            SQLInjectionDetector(),
+            HardcodedSecretDetector(),
+            CommandInjectionDetector(),
+            PathTraversalDetector(),
+            CrossSiteScriptingDetector(),
+            ServerSideRequestForgeryDetector(),
+            ServerSideTemplateInjectionDetector(),
+            OpenRedirectDetector(),
+            InsecureDeserializationDetector(),
+        ]
         self._detectors_by_language: dict[str, list[VulnerabilityDetector]] = {}
         for detector in self.detectors:
             self._detectors_by_language.setdefault(detector.language, []).append(detector)
@@ -834,9 +1236,13 @@ class RedAgent:
         return {
             "SQL Injection": "implemented",
             "Hardcoded Secrets": "implemented",
-            "Cross-Site Scripting": "framework-ready, detector pending",
+            "Cross-Site Scripting": "implemented",
             "Command Injection": "implemented",
             "Path Traversal": "implemented",
+            "SSRF": "implemented",
+            "Server-Side Template Injection": "implemented",
+            "Open Redirect": "implemented",
+            "Insecure Deserialization": "implemented",
         }
 
     def _build_attack_context(self, finding: VulnerabilityFinding, payload: str) -> tuple[str, str]:
@@ -871,6 +1277,65 @@ class RedAgent:
             fallback_explanation = (
                 "Rule-based assessment: user-supplied input is directly used in file system operations "
                 "without directory traversal sanitation, allowing access to arbitrary files."
+            )
+            return attack_path, fallback_explanation
+
+        if finding.vulnerability_type == "Cross-Site Scripting":
+            attack_path = (
+                f"Submit the payload {payload!r} through the vulnerable input so it is reflected unescaped into "
+                "the HTML response and executes in the victim's browser session."
+            )
+            fallback_explanation = (
+                "Rule-based assessment: user-supplied input is interpolated directly into an HTML response without "
+                "escaping, allowing injected markup or script to execute in the context of the victim's browser."
+            )
+            return attack_path, fallback_explanation
+
+        if finding.vulnerability_type == "SSRF":
+            attack_path = (
+                f"Supply the payload {payload!r} as the target URL so the server issues an outbound request on the "
+                "attacker's behalf, reaching internal-only hosts the attacker could not otherwise contact directly."
+            )
+            fallback_explanation = (
+                "Rule-based assessment: user-supplied input is passed directly as the destination of a server-side "
+                "HTTP request without validating the resolved host, allowing the server to be used as a proxy into "
+                "internal or otherwise unreachable network resources."
+            )
+            return attack_path, fallback_explanation
+
+        if finding.vulnerability_type == "Server-Side Template Injection":
+            attack_path = (
+                f"Submit the payload {payload!r} so it is compiled and evaluated as template source rather than "
+                "displayed as data, letting the attacker execute arbitrary template expressions server-side."
+            )
+            fallback_explanation = (
+                "Rule-based assessment: user-supplied input is embedded directly into a template string before "
+                "that string is compiled and rendered, so template syntax in the input is executed rather than "
+                "treated as literal text, exposing the door to full remote code execution via the template engine."
+            )
+            return attack_path, fallback_explanation
+
+        if finding.vulnerability_type == "Open Redirect":
+            attack_path = (
+                f"Craft a link to this application with the redirect target set to {payload!r}; a victim who "
+                "trusts this domain is silently forwarded to the attacker's site instead."
+            )
+            fallback_explanation = (
+                "Rule-based assessment: the redirect destination is taken directly from user-supplied input "
+                "without confirming it stays within the application's own origin, enabling phishing redirects "
+                "that abuse this domain's trust."
+            )
+            return attack_path, fallback_explanation
+
+        if finding.vulnerability_type == "Insecure Deserialization":
+            attack_path = (
+                "Submit a crafted serialized object so that deserializing it invokes an attacker-chosen callable, "
+                "demonstrating arbitrary code execution during deserialization of untrusted input."
+            )
+            fallback_explanation = (
+                "Rule-based assessment: user-supplied data is passed directly into pickle.loads()/pickle.load(), "
+                "which executes arbitrary callables embedded in the serialized stream, allowing remote code "
+                "execution from data an attacker fully controls."
             )
             return attack_path, fallback_explanation
 

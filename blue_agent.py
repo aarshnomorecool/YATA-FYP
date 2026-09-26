@@ -427,6 +427,445 @@ class PathTraversalPatchStrategy(PatchStrategy):
         )
 
 
+class CrossSiteScriptingPatchStrategy(PatchStrategy):
+    vulnerability_type = "Cross-Site Scripting"
+
+    def apply_source(self, source: str, finding: VulnerabilityFinding) -> str:
+        metadata = finding.metadata
+        execute_line = int(metadata.get("execute_line", finding.line_number))
+        end_execute_line = int(metadata.get("end_execute_line", execute_line))
+        return_src = str(metadata.get("return_src", ""))
+        tainted_names = [str(name) for name in metadata.get("tainted_names", [])]
+
+        lines = source.splitlines()
+        new_return_src = return_src
+        for name in tainted_names:
+            pattern = re.compile(r"\{\s*" + re.escape(name) + r"\s*\}")
+            new_return_src = pattern.sub(f"{{markupsafe.escape({name})}}", new_return_src)
+
+        segment = "\n".join(lines[execute_line - 1 : end_execute_line])
+        if return_src and return_src in segment:
+            new_segment = segment.replace(return_src, new_return_src, 1)
+        else:
+            new_segment = segment
+        lines[execute_line - 1 : end_execute_line] = new_segment.splitlines()
+
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return self._ensure_import(patched)
+
+    def is_safe(self, source: str, finding: VulnerabilityFinding) -> bool:
+        normalized = source.replace("\t", "    ")
+        tainted_names = [str(name) for name in finding.metadata.get("tainted_names", [])]
+        if not tainted_names:
+            return False
+        return all(
+            f"markupsafe.escape({name})" in normalized or f"escape({name})" in normalized
+            for name in tainted_names
+        )
+
+    def build_summary(self, original: str, patched: str) -> str:
+        if original == patched:
+            return "No changes were required; the response value already appeared escaped."
+        return (
+            "Wrapped request-derived values with markupsafe.escape() before interpolating them into the "
+            "HTML response, neutralizing injected markup."
+        )
+
+    def fallback_guidance(self) -> tuple[str, str]:
+        return (
+            "Mitigation: Escape user-controlled values with markupsafe.escape() before embedding them in HTML responses.",
+            "Defense Strategy: Never hand-build HTML from raw string interpolation; prefer templates with autoescaping enabled, and escape any remaining raw string output.",
+        )
+
+    def _ensure_import(self, source: str) -> str:
+        if re.search(r"^\s*import markupsafe\b", source, re.MULTILINE):
+            return source
+
+        lines = source.splitlines()
+        insert_at = 0
+        try:
+            tree = ast.parse(source)
+            for node in tree.body:
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    insert_at = max(insert_at, getattr(node, "end_lineno", node.lineno))
+                    continue
+                if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                    insert_at = max(insert_at, getattr(node, "end_lineno", node.lineno))
+                    continue
+                break
+        except Exception:
+            insert_at = 0
+
+        lines.insert(insert_at, "import markupsafe")
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return patched
+
+
+class SSRFPatchStrategy(PatchStrategy):
+    vulnerability_type = "SSRF"
+
+    _HELPER_MARKER = "def _yata_is_safe_url("
+    _HELPER_SOURCE = (
+        "import ipaddress\n"
+        "import socket\n"
+        "from urllib.parse import urlparse\n\n\n"
+        "def _yata_is_safe_url(url: str) -> bool:\n"
+        "    try:\n"
+        "        parsed = urlparse(url)\n"
+        "    except Exception:\n"
+        "        return False\n"
+        "    if parsed.scheme not in (\"http\", \"https\"):\n"
+        "        return False\n"
+        "    hostname = parsed.hostname\n"
+        "    if not hostname:\n"
+        "        return False\n"
+        "    try:\n"
+        "        infos = socket.getaddrinfo(hostname, None)\n"
+        "    except Exception:\n"
+        "        return False\n"
+        "    for info in infos:\n"
+        "        ip = ipaddress.ip_address(info[4][0])\n"
+        "        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:\n"
+        "            return False\n"
+        "    return True\n"
+    )
+
+    def apply_source(self, source: str, finding: VulnerabilityFinding) -> str:
+        metadata = finding.metadata
+        execute_line = int(metadata.get("execute_line", finding.line_number))
+        end_execute_line = int(metadata.get("end_execute_line", execute_line))
+        first_arg_src = str(metadata.get("first_arg_src", ""))
+
+        lines = source.splitlines()
+        indent = self._line_indent(lines, execute_line)
+
+        guard_block = [
+            f"{indent}if not _yata_is_safe_url({first_arg_src}):",
+            f"{indent}    from flask import abort",
+            f"{indent}    abort(403)",
+        ]
+
+        segment_lines = lines[execute_line - 1 : end_execute_line]
+        lines[execute_line - 1 : end_execute_line] = guard_block + segment_lines
+
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return self._ensure_helper(patched)
+
+    def is_safe(self, source: str, finding: VulnerabilityFinding) -> bool:
+        normalized = source.replace("\t", "    ")
+        return "_yata_is_safe_url(" in normalized and self._HELPER_MARKER in normalized
+
+    def build_summary(self, original: str, patched: str) -> str:
+        if original == patched:
+            return "No changes were required; outbound requests already appeared validated."
+        return (
+            "Added a URL validation guard that resolves the target hostname and blocks private, loopback, "
+            "link-local, reserved, and multicast IP ranges before making the outbound request."
+        )
+
+    def fallback_guidance(self) -> tuple[str, str]:
+        return (
+            "Mitigation: Resolve the target hostname and reject requests whose IP falls in a private, loopback, link-local, or reserved range before making the outbound call.",
+            "Defense Strategy: Enforce an egress allowlist for server-side HTTP calls and block requests to internal/metadata address ranges by default.",
+        )
+
+    def _ensure_helper(self, source: str) -> str:
+        if self._HELPER_MARKER in source:
+            return source
+
+        lines = source.splitlines()
+        insert_at = 0
+        try:
+            tree = ast.parse(source)
+            for node in tree.body:
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    insert_at = max(insert_at, getattr(node, "end_lineno", node.lineno))
+                    continue
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    insert_at = max(insert_at, getattr(node, "end_lineno", node.lineno))
+                    continue
+                break
+        except Exception:
+            insert_at = 0
+
+        lines[insert_at:insert_at] = ["", *self._HELPER_SOURCE.splitlines(), ""]
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return patched
+
+    def _line_indent(self, lines: list[str], line_number: int) -> str:
+        if not (0 <= line_number - 1 < len(lines)):
+            return ""
+        line = lines[line_number - 1]
+        return line[: len(line) - len(line.lstrip())]
+
+
+class ServerSideTemplateInjectionPatchStrategy(PatchStrategy):
+    vulnerability_type = "Server-Side Template Injection"
+
+    def apply_source(self, source: str, finding: VulnerabilityFinding) -> str:
+        metadata = finding.metadata
+        call_line = int(metadata.get("call_line", finding.line_number))
+        end_call_line = int(metadata.get("end_call_line", call_line))
+        call_src = str(metadata.get("call_src", ""))
+        template_expr_src = str(metadata.get("template_expr_src", ""))
+        tainted_names = [str(name) for name in metadata.get("tainted_names", [])]
+        jinja_literal = str(metadata.get("jinja_literal", ""))
+        is_direct_arg = bool(metadata.get("is_direct_arg", False))
+        template_var = metadata.get("template_var")
+        assign_line = metadata.get("assign_line")
+        end_assign_line = metadata.get("end_assign_line")
+
+        lines = source.splitlines()
+
+        # Case A: the template text lives in a separate variable assignment
+        # (the common case) -- rewrite that single-line assignment from an
+        # f-string into a plain, non-interpolated Jinja-safe literal.
+        if (
+            not is_direct_arg
+            and template_var
+            and assign_line is not None
+            and end_assign_line is not None
+            and int(assign_line) == int(end_assign_line)
+        ):
+            assign_indent = self._line_indent(lines, int(assign_line))
+            lines[int(assign_line) - 1] = f"{assign_indent}{template_var} = {jinja_literal!r}"
+
+        # Always: append the tainted values as render_template_string()
+        # keyword context args (Jinja auto-escapes these; they are never
+        # evaluated as template source), and for the direct-arg case,
+        # replace the f-string argument itself with the safe literal.
+        new_call_src = call_src
+        if is_direct_arg and template_expr_src and template_expr_src in new_call_src:
+            new_call_src = new_call_src.replace(template_expr_src, repr(jinja_literal), 1)
+
+        kwargs_str = ", ".join(f"{name}={name}" for name in tainted_names)
+        if kwargs_str:
+            stripped = new_call_src.rstrip()
+            if stripped.endswith(")"):
+                body = stripped[:-1].rstrip()
+                separator = "" if body.endswith("(") else ", "
+                new_call_src = f"{body}{separator}{kwargs_str})"
+
+        call_indent = self._line_indent(lines, call_line)
+        call_segment = "\n".join(lines[call_line - 1 : end_call_line])
+        if call_src and call_src in call_segment:
+            new_call_segment = call_segment.replace(call_src, new_call_src, 1)
+        else:
+            new_call_segment = f"{call_indent}{new_call_src}"
+        lines[call_line - 1 : end_call_line] = new_call_segment.splitlines()
+
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return patched
+
+    def is_safe(self, source: str, finding: VulnerabilityFinding) -> bool:
+        normalized = source.replace("\t", "    ")
+        tainted_names = [str(name) for name in finding.metadata.get("tainted_names", [])]
+        if not tainted_names or "{{" not in normalized:
+            return False
+        return all(f"{name}={name}" in normalized for name in tainted_names)
+
+    def build_summary(self, original: str, patched: str) -> str:
+        if original == patched:
+            return "No changes were required; the template source already appeared free of raw user interpolation."
+        return (
+            "Moved request-derived values out of the template source and into the Jinja render context, so "
+            "they are auto-escaped as data instead of being compiled and evaluated as template code."
+        )
+
+    def fallback_guidance(self) -> tuple[str, str]:
+        return (
+            "Mitigation: Never build the template string itself from user input; pass user values as render_template_string() context variables instead, where Jinja auto-escapes them.",
+            "Defense Strategy: Treat template source as code, not data -- keep it fully static in source control and only ever interpolate user input through the render context.",
+        )
+
+    def _line_indent(self, lines: list[str], line_number: int) -> str:
+        if not (0 <= line_number - 1 < len(lines)):
+            return ""
+        line = lines[line_number - 1]
+        return line[: len(line) - len(line.lstrip())]
+
+
+class OpenRedirectPatchStrategy(PatchStrategy):
+    vulnerability_type = "Open Redirect"
+
+    _HELPER_MARKER = "def _yata_is_safe_redirect("
+    _HELPER_SOURCE = (
+        "from urllib.parse import urlparse\n\n\n"
+        "def _yata_is_safe_redirect(url: str) -> bool:\n"
+        "    if not url:\n"
+        "        return False\n"
+        "    normalized = url.replace(\"\\\\\", \"/\")\n"
+        "    if normalized.startswith(\"//\"):\n"
+        "        return False\n"
+        "    try:\n"
+        "        parsed = urlparse(normalized)\n"
+        "    except Exception:\n"
+        "        return False\n"
+        "    if parsed.scheme or parsed.netloc:\n"
+        "        return False\n"
+        "    return normalized.startswith(\"/\")\n"
+    )
+
+    def apply_source(self, source: str, finding: VulnerabilityFinding) -> str:
+        metadata = finding.metadata
+        execute_line = int(metadata.get("execute_line", finding.line_number))
+        end_execute_line = int(metadata.get("end_execute_line", execute_line))
+        first_arg_src = str(metadata.get("first_arg_src", ""))
+
+        lines = source.splitlines()
+        indent = self._line_indent(lines, execute_line)
+
+        guard_block = [
+            f"{indent}if not _yata_is_safe_redirect({first_arg_src}):",
+            f"{indent}    {first_arg_src} = \"/\"",
+        ]
+
+        segment_lines = lines[execute_line - 1 : end_execute_line]
+        lines[execute_line - 1 : end_execute_line] = guard_block + segment_lines
+
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return self._ensure_helper(patched)
+
+    def is_safe(self, source: str, finding: VulnerabilityFinding) -> bool:
+        normalized = source.replace("\t", "    ")
+        return "_yata_is_safe_redirect(" in normalized and self._HELPER_MARKER in normalized
+
+    def build_summary(self, original: str, patched: str) -> str:
+        if original == patched:
+            return "No changes were required; the redirect target already appeared validated."
+        return (
+            "Added a redirect-target validation guard that rejects absolute URLs, protocol-relative (//) "
+            "targets, and backslash-normalization bypasses, falling back to a safe same-origin default."
+        )
+
+    def fallback_guidance(self) -> tuple[str, str]:
+        return (
+            "Mitigation: Reject redirect targets that are not a same-origin relative path before calling redirect(); fall back to a safe default such as \"/\".",
+            "Defense Strategy: Never redirect to a raw user-supplied URL -- validate against an allowlist of known-safe relative paths or internal route names.",
+        )
+
+    def _ensure_helper(self, source: str) -> str:
+        if self._HELPER_MARKER in source:
+            return source
+
+        lines = source.splitlines()
+        insert_at = 0
+        try:
+            tree = ast.parse(source)
+            for node in tree.body:
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    insert_at = max(insert_at, getattr(node, "end_lineno", node.lineno))
+                    continue
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    insert_at = max(insert_at, getattr(node, "end_lineno", node.lineno))
+                    continue
+                break
+        except Exception:
+            insert_at = 0
+
+        lines[insert_at:insert_at] = ["", *self._HELPER_SOURCE.splitlines(), ""]
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return patched
+
+    def _line_indent(self, lines: list[str], line_number: int) -> str:
+        if not (0 <= line_number - 1 < len(lines)):
+            return ""
+        line = lines[line_number - 1]
+        return line[: len(line) - len(line.lstrip())]
+
+
+class InsecureDeserializationPatchStrategy(PatchStrategy):
+    vulnerability_type = "Insecure Deserialization"
+
+    def apply_source(self, source: str, finding: VulnerabilityFinding) -> str:
+        metadata = finding.metadata
+        func_name = str(metadata.get("func_name", "pickle.loads"))
+        call_src = str(metadata.get("call_src", ""))
+        execute_line = int(metadata.get("execute_line", finding.line_number))
+        end_execute_line = int(metadata.get("end_execute_line", execute_line))
+
+        replacement_func = "json.loads" if func_name.endswith("loads") else "json.load"
+        new_call_src = re.sub(r"\bpickle\.(loads|load)\b", replacement_func, call_src, count=1)
+
+        lines = source.splitlines()
+        indent = self._line_indent(lines, execute_line)
+        segment = "\n".join(lines[execute_line - 1 : end_execute_line])
+        if call_src and call_src in segment:
+            new_segment = segment.replace(call_src, new_call_src, 1)
+        else:
+            new_segment = f"{indent}{new_call_src}"
+        lines[execute_line - 1 : end_execute_line] = new_segment.splitlines()
+
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return self._ensure_import(patched)
+
+    def is_safe(self, source: str, finding: VulnerabilityFinding) -> bool:
+        normalized = source.replace("\t", "    ")
+        return "pickle.loads(" not in normalized and "pickle.load(" not in normalized and "json.load" in normalized
+
+    def build_summary(self, original: str, patched: str) -> str:
+        if original == patched:
+            return "No changes were required; untrusted input was not being deserialized with pickle."
+        return (
+            "Replaced pickle.loads()/pickle.load() on untrusted input with json.loads()/json.load(), which can "
+            "only produce plain data structures and can never trigger arbitrary code execution during "
+            "deserialization."
+        )
+
+    def fallback_guidance(self) -> tuple[str, str]:
+        return (
+            "Mitigation: Never call pickle.loads()/pickle.load() on data an attacker can influence; use a safe, data-only format like json instead.",
+            "Defense Strategy: Treat deserialization of untrusted input as code execution by default -- restrict it to formats that cannot embed executable objects.",
+        )
+
+    def _ensure_import(self, source: str) -> str:
+        if re.search(r"^\s*import json\b", source, re.MULTILINE):
+            return source
+
+        lines = source.splitlines()
+        insert_at = 0
+        try:
+            tree = ast.parse(source)
+            for node in tree.body:
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    insert_at = max(insert_at, getattr(node, "end_lineno", node.lineno))
+                    continue
+                if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                    insert_at = max(insert_at, getattr(node, "end_lineno", node.lineno))
+                    continue
+                break
+        except Exception:
+            insert_at = 0
+
+        lines.insert(insert_at, "import json")
+        patched = "\n".join(lines)
+        if source.endswith("\n"):
+            patched += "\n"
+        return patched
+
+    def _line_indent(self, lines: list[str], line_number: int) -> str:
+        if not (0 <= line_number - 1 < len(lines)):
+            return ""
+        line = lines[line_number - 1]
+        return line[: len(line) - len(line.lstrip())]
+
+
 class BlueAgent:
     def __init__(
         self,
@@ -440,6 +879,11 @@ class BlueAgent:
             HardcodedSecretPatchStrategy.vulnerability_type: HardcodedSecretPatchStrategy(),
             CommandInjectionPatchStrategy.vulnerability_type: CommandInjectionPatchStrategy(),
             PathTraversalPatchStrategy.vulnerability_type: PathTraversalPatchStrategy(),
+            CrossSiteScriptingPatchStrategy.vulnerability_type: CrossSiteScriptingPatchStrategy(),
+            SSRFPatchStrategy.vulnerability_type: SSRFPatchStrategy(),
+            ServerSideTemplateInjectionPatchStrategy.vulnerability_type: ServerSideTemplateInjectionPatchStrategy(),
+            OpenRedirectPatchStrategy.vulnerability_type: OpenRedirectPatchStrategy(),
+            InsecureDeserializationPatchStrategy.vulnerability_type: InsecureDeserializationPatchStrategy(),
         }
         self.verbose = False
 
@@ -524,9 +968,13 @@ class BlueAgent:
         return {
             "SQL Injection": "implemented",
             "Hardcoded Secrets": "implemented",
-            "Cross-Site Scripting": "framework-ready, patch strategy pending",
+            "Cross-Site Scripting": "implemented",
             "Command Injection": "implemented",
             "Path Traversal": "implemented",
+            "SSRF": "implemented",
+            "Server-Side Template Injection": "implemented",
+            "Open Redirect": "implemented",
+            "Insecure Deserialization": "implemented",
         }
 
     def _build_patch_prompt(self, source: str, finding: VulnerabilityFinding) -> str:

@@ -18,6 +18,8 @@ class MissionPreviewScreen(Screen):
     BINDINGS = [
         Binding("c", "change_config", "Change Config"),
         Binding("escape", "go_back", "Back"),
+        Binding("less_than_sign", "go_back", "Back", show=False),
+        Binding("greater_than_sign", "confirm", "Confirm", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -49,7 +51,7 @@ class MissionPreviewScreen(Screen):
         header.breadcrumbs = f"Target › {target_name} › Scope ({scope_str}) › Mode ({mode_str}) › Mission Preview"
 
         footer = self.query_one("#mission-footer", YataFooter)
-        footer.help_text = "ENTER Start Mission   C Change Config   ESC Cancel"
+        footer.help_text = "ENTER Start Mission   C Change Config   </ESC Back   > Confirm"
 
         # Parameters box
         params_box = self.query_one("#mission-params-box", Static)
@@ -111,8 +113,15 @@ class MissionPreviewScreen(Screen):
         self.app.push_screen(ExecutionScreen())
 
     def action_change_config(self) -> None:
-        from tui.screens.scope import ScopeSelectScreen
-        self.app.push_screen(ScopeSelectScreen())
+        # Scope and Mode screens are already sitting below us on the stack
+        # (Target -> Scope -> Mode -> Mission); pop back to the existing
+        # Scope screen instead of pushing a duplicate, which would leave a
+        # stale Mission screen buried in the stack for "back" to land on.
+        self.app.pop_screen()
+        self.app.pop_screen()
+
+    def action_confirm(self) -> None:
+        self.query_one("#mission-action-list", OptionList).action_select()
 
     def action_go_back(self) -> None:
         self.app.pop_screen()

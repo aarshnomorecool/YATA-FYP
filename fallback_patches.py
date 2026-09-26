@@ -7,7 +7,18 @@ from red_agent import VulnerabilityFinding
 
 
 def generate_patch(target_root: Path, finding: VulnerabilityFinding):
-    from blue_agent import SQLInjectionPatchStrategy, HardcodedSecretPatchStrategy, CommandInjectionPatchStrategy, PathTraversalPatchStrategy, PatchResult
+    from blue_agent import (
+        SQLInjectionPatchStrategy,
+        HardcodedSecretPatchStrategy,
+        CommandInjectionPatchStrategy,
+        PathTraversalPatchStrategy,
+        CrossSiteScriptingPatchStrategy,
+        SSRFPatchStrategy,
+        ServerSideTemplateInjectionPatchStrategy,
+        OpenRedirectPatchStrategy,
+        InsecureDeserializationPatchStrategy,
+        PatchResult,
+    )
 
     target_root = target_root.resolve()
     temp_root = Path(tempfile.mkdtemp(prefix="yata_patched_"))
@@ -26,6 +37,16 @@ def generate_patch(target_root: Path, finding: VulnerabilityFinding):
         strategy = CommandInjectionPatchStrategy()
     elif finding.vulnerability_type == "Path Traversal":
         strategy = PathTraversalPatchStrategy()
+    elif finding.vulnerability_type == "Cross-Site Scripting":
+        strategy = CrossSiteScriptingPatchStrategy()
+    elif finding.vulnerability_type == "SSRF":
+        strategy = SSRFPatchStrategy()
+    elif finding.vulnerability_type == "Server-Side Template Injection":
+        strategy = ServerSideTemplateInjectionPatchStrategy()
+    elif finding.vulnerability_type == "Open Redirect":
+        strategy = OpenRedirectPatchStrategy()
+    elif finding.vulnerability_type == "Insecure Deserialization":
+        strategy = InsecureDeserializationPatchStrategy()
     else:
         raise ValueError(f"No patch strategy registered for {finding.vulnerability_type}")
 

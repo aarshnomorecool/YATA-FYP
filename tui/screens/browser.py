@@ -54,6 +54,8 @@ class FileBrowserScreen(Screen):
         Binding("space", "select_current", "Select Folder"),
         Binding("/", "toggle_filter", "Filter / Search"),
         Binding("escape", "go_back", "Back"),
+        Binding("less_than_sign", "go_back", "Back", show=False),
+        Binding("greater_than_sign", "select_highlighted", "Select", show=False),
     ]
 
     def __init__(self, initial_path: Path | None = None, browse_mode: str = "target") -> None:
@@ -76,7 +78,7 @@ class FileBrowserScreen(Screen):
         header.breadcrumbs = f"Target › Browse Filesystem › {self.current_dir.name}"
 
         footer = self.query_one("#browser-footer", YataFooter)
-        footer.help_text = "↑↓ Navigate   ENTER Open   →/S Select   ←/BACKSPACE Parent   ESC Back   / Filter"
+        footer.help_text = "↑↓ Navigate   ENTER/> Open   →/S Select   ←/BACKSPACE Parent   </ESC Back   / Filter"
 
         self._refresh_listing()
         self.query_one("#browser-list", OptionList).focus()
@@ -104,6 +106,7 @@ class FileBrowserScreen(Screen):
             self._entries.append(("entry:select_current", self.current_dir, True))
 
         option_list.add_option(Option("────────────────────────────────────────────────────────────", disabled=True))
+        self._entries.append(("entry:separator", self.current_dir, False))
 
         # List directory entries
         dirs: list[Path] = []
@@ -204,7 +207,9 @@ class FileBrowserScreen(Screen):
         option_list = self.query_one("#browser-list", OptionList)
         if option_list.highlighted is not None and 0 <= option_list.highlighted < len(self._entries):
             entry_id, path, is_dir = self._entries[option_list.highlighted]
-            if entry_id == "entry:parent":
+            if entry_id == "entry:separator":
+                return
+            elif entry_id == "entry:parent":
                 self.action_go_parent()
             elif entry_id == "entry:select_current":
                 self._confirm_selection(self.current_dir)

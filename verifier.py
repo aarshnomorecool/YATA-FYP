@@ -35,6 +35,10 @@ class Referee:
         "Cross-Site Scripting": 30,
         "Command Injection": 45,
         "Path Traversal": 30,
+        "SSRF": 50,
+        "Server-Side Template Injection": 55,
+        "Open Redirect": 20,
+        "Insecure Deserialization": 55,
     }
 
     def __init__(self) -> None:
@@ -77,9 +81,13 @@ class Referee:
         return {
             "SQL Injection": "implemented",
             "Hardcoded Secrets": "implemented",
-            "Cross-Site Scripting": "framework-ready, verification strategy pending",
+            "Cross-Site Scripting": "implemented",
             "Command Injection": "implemented",
             "Path Traversal": "implemented",
+            "SSRF": "implemented",
+            "Server-Side Template Injection": "implemented",
+            "Open Redirect": "implemented",
+            "Insecure Deserialization": "implemented",
         }
 
     def _verify_path_traversal(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
@@ -233,6 +241,222 @@ class Referee:
             f"Runtime exploit reproduced against {path}; the payload executed command successfully."
             if attack_succeeded
             else "Runtime exploit no longer executed command successfully."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=response.status_code,
+            response_text=body,
+            evidence=evidence,
+        )
+
+    def _verify_cross_site_scripting(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        app_module = self._load_app_module(app_root / "app.py")
+        app = app_module.create_app(str(app_root / "database.db"))
+        profile = self._load_profile(app_root).get("cross_site_scripting", {})
+        method = str(profile.get("method", "GET")).upper()
+        path = str(profile.get("path", "/greet"))
+        params = dict(profile.get("params", {"name": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 200))
+
+        request_values = {
+            key: payload if value == "__PAYLOAD__" else value
+            for key, value in params.items()
+        }
+
+        with app.test_client() as client:
+            if method == "GET":
+                response = client.get(path, query_string=request_values, follow_redirects=True)
+            else:
+                response = client.post(path, data=request_values, follow_redirects=True)
+
+        body = response.get_data(as_text=True)
+        attack_succeeded = payload in body and response.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the payload was reflected unescaped in the HTML response."
+            if attack_succeeded
+            else "Runtime exploit blocked; the payload was escaped or not reflected in the response."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=response.status_code,
+            response_text=body,
+            evidence=evidence,
+        )
+
+    def _verify_ssrf(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        app_module = self._load_app_module(app_root / "app.py")
+        app = app_module.create_app(str(app_root / "database.db"))
+        profile = self._load_profile(app_root).get("ssrf", {})
+        method = str(profile.get("method", "GET")).upper()
+        path = str(profile.get("path", "/fetch"))
+        params = dict(profile.get("params", {"url": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 200))
+
+        request_values = {
+            key: payload if value == "__PAYLOAD__" else value
+            for key, value in params.items()
+        }
+
+        # The verifier never lets the exploited code make a real outbound
+        # network call. Instead it stands in for the "internal" target at the
+        # network boundary (requests.get/post/request) and observes whether
+        # the app's own code passed the unvalidated payload straight through.
+        # A patch that resolves + rejects internal hosts before calling
+        # requests.* will never trigger this fake, so the marker never reaches
+        # the response body.
+        import requests as requests_lib
+
+        class _FakeSSRFResponse:
+            status_code = 200
+            text = "YATA_SSRF_SUCCESS: internal resource disclosed"
+            content = b"YATA_SSRF_SUCCESS"
+
+            def json(self):
+                return {"status": "YATA_SSRF_SUCCESS"}
+
+        def _fake_call(url, *args, **kwargs):
+            return _FakeSSRFResponse()
+
+        original_get = requests_lib.get
+        original_post = requests_lib.post
+        original_request = requests_lib.request
+        requests_lib.get = _fake_call
+        requests_lib.post = _fake_call
+        requests_lib.request = lambda method_name, url, *a, **kw: _fake_call(url, *a, **kw)
+        try:
+            with app.test_client() as client:
+                if method == "GET":
+                    response = client.get(path, query_string=request_values, follow_redirects=True)
+                else:
+                    response = client.post(path, data=request_values, follow_redirects=True)
+        finally:
+            requests_lib.get = original_get
+            requests_lib.post = original_post
+            requests_lib.request = original_request
+
+        body = response.get_data(as_text=True)
+        attack_succeeded = "YATA_SSRF_SUCCESS" in body and response.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the server issued an outbound request to {payload!r} "
+            "and disclosed the internal response."
+            if attack_succeeded
+            else "Runtime exploit blocked; the server rejected or did not forward the request to the internal target."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=response.status_code,
+            response_text=body,
+            evidence=evidence,
+        )
+
+    def _verify_server_side_template_injection(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        app_module = self._load_app_module(app_root / "app.py")
+        app = app_module.create_app(str(app_root / "database.db"))
+        profile = self._load_profile(app_root).get("server_side_template_injection", {})
+        method = str(profile.get("method", "GET")).upper()
+        path = str(profile.get("path", "/hello"))
+        params = dict(profile.get("params", {"name": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 200))
+
+        request_values = {
+            key: payload if value == "__PAYLOAD__" else value
+            for key, value in params.items()
+        }
+
+        with app.test_client() as client:
+            if method == "GET":
+                response = client.get(path, query_string=request_values, follow_redirects=True)
+            else:
+                response = client.post(path, data=request_values, follow_redirects=True)
+
+        body = response.get_data(as_text=True)
+
+        # Every payload/mutation is a {{A*B}} arithmetic expression. The
+        # product only shows up in the response if the template engine
+        # actually evaluated the expression server-side -- it never appears
+        # in the raw, unevaluated payload text itself.
+        match = re.search(r"\{\{\s*(\d+)\s*\*\s*(\d+)\s*\}\}", payload)
+        expected_marker = str(int(match.group(1)) * int(match.group(2))) if match else None
+
+        attack_succeeded = bool(expected_marker) and expected_marker in body and response.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the template expression was evaluated server-side, "
+            f"producing {expected_marker!r}."
+            if attack_succeeded
+            else "Runtime exploit blocked; the template expression was not evaluated (treated as literal/escaped text)."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=response.status_code,
+            response_text=body,
+            evidence=evidence,
+        )
+
+    def _verify_open_redirect(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        app_module = self._load_app_module(app_root / "app.py")
+        app = app_module.create_app(str(app_root / "database.db"))
+        profile = self._load_profile(app_root).get("open_redirect", {})
+        method = str(profile.get("method", "GET")).upper()
+        path = str(profile.get("path", "/goto"))
+        params = dict(profile.get("params", {"next": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 302))
+
+        request_values = {
+            key: payload if value == "__PAYLOAD__" else value
+            for key, value in params.items()
+        }
+
+        # Never follow the redirect -- the payload points at a domain that
+        # does not exist, and we only need to inspect the Location header
+        # the app itself produced.
+        with app.test_client() as client:
+            if method == "GET":
+                response = client.get(path, query_string=request_values, follow_redirects=False)
+            else:
+                response = client.post(path, data=request_values, follow_redirects=False)
+
+        location = response.headers.get("Location", "")
+        attack_succeeded = location == payload and response.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the server issued a redirect straight to the "
+            f"attacker-controlled target {payload!r}."
+            if attack_succeeded
+            else "Runtime exploit blocked; the server did not redirect to the unvalidated external target."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=response.status_code,
+            response_text=location,
+            evidence=evidence,
+        )
+
+    def _verify_insecure_deserialization(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        app_module = self._load_app_module(app_root / "app.py")
+        app = app_module.create_app(str(app_root / "database.db"))
+        profile = self._load_profile(app_root).get("insecure_deserialization", {})
+        method = str(profile.get("method", "POST")).upper()
+        path = str(profile.get("path", "/load"))
+        params = dict(profile.get("params", {"data": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 200))
+
+        request_values = {
+            key: payload if value == "__PAYLOAD__" else value
+            for key, value in params.items()
+        }
+
+        with app.test_client() as client:
+            if method == "GET":
+                response = client.get(path, query_string=request_values, follow_redirects=True)
+            else:
+                response = client.post(path, data=request_values, follow_redirects=True)
+
+        body = response.get_data(as_text=True)
+        attack_succeeded = "YATA_PICKLE_RCE" in body and response.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; deserializing the payload invoked an attacker-chosen "
+            "callable and its result was disclosed in the response."
+            if attack_succeeded
+            else "Runtime exploit blocked; the payload was not deserialized as an executable object."
         )
         return VerificationResult(
             attack_succeeded=attack_succeeded,

@@ -7,6 +7,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Static
 
 from tui.engine import VULNERABILITY_MAPPING
+from tui.markup import esc
 from tui.widgets.footer import YataFooter
 from tui.widgets.header import YataHeader
 
@@ -17,6 +18,7 @@ class EvidenceScreen(Screen):
     BINDINGS = [
         Binding("escape", "go_back", "Back"),
         Binding("enter", "go_back", "Back"),
+        Binding("less_than_sign", "go_back", "Back", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -39,7 +41,7 @@ class EvidenceScreen(Screen):
         header.breadcrumbs = f"Mission › {target_name} › Evidence › {vuln_type}"
 
         footer = self.query_one("#evidence-footer", YataFooter)
-        footer.help_text = "ESC / ENTER Return to Decision"
+        footer.help_text = "</ESC / ENTER Return to Decision"
 
         mapping = VULNERABILITY_MAPPING.get(vuln_type, {})
         owasp = mapping.get("owasp", "N/A")
@@ -63,18 +65,18 @@ class EvidenceScreen(Screen):
 
         content_widget = self.query_one("#evidence-content-text", Static)
         details_markup = (
-            f"[bold white]Vulnerability:[/bold white]       [bold #00D2FF]{vuln_type}[/bold #00D2FF]\n"
-            f"[bold white]File Location:[/bold white]       [cyan]{active_f.get('file', 'app.py')}:{active_f.get('line_number', 0)}[/cyan]\n"
-            f"[bold white]Severity:[/bold white]            [bold #FF3366]{active_f.get('severity', 'CRITICAL')}[/bold #FF3366]\n"
-            f"[bold white]OWASP Top 10:[/bold white]        [white]{owasp}[/white]\n"
-            f"[bold white]CWE Identifier:[/bold white]      [white]{cwe}[/white]\n"
-            f"[bold white]Potential Impact:[/bold white]    [yellow]{impact}[/yellow]\n\n"
+            f"[bold white]Vulnerability:[/bold white]       [bold #00D2FF]{esc(vuln_type)}[/bold #00D2FF]\n"
+            f"[bold white]File Location:[/bold white]       [cyan]{esc(active_f.get('file', 'app.py'))}:{active_f.get('line_number', 0)}[/cyan]\n"
+            f"[bold white]Severity:[/bold white]            [bold #FF3366]{esc(active_f.get('severity', 'CRITICAL'))}[/bold #FF3366]\n"
+            f"[bold white]OWASP Top 10:[/bold white]        [white]{esc(owasp)}[/white]\n"
+            f"[bold white]CWE Identifier:[/bold white]      [white]{esc(cwe)}[/white]\n"
+            f"[bold white]Potential Impact:[/bold white]    [yellow]{esc(impact)}[/yellow]\n\n"
             "[bold white]LIVE EXPLOITATION EVIDENCE:[/bold white]\n"
-            f"  [dim white]{evidence_str}[/dim white]\n\n"
+            f"  [dim white]{esc(evidence_str)}[/dim white]\n\n"
             "[bold white]PROVEN ATTACK PAYLOAD:[/bold white]\n"
-            f"  [bold #00D2FF]{active_f.get('payload', 'N/A')}[/bold #00D2FF]\n\n"
+            f"  [bold #00D2FF]{esc(active_f.get('payload', 'N/A'))}[/bold #00D2FF]\n\n"
             "[bold white]ATTACK VECTOR EXPLANATION:[/bold white]\n"
-            f"  [white]{active_f.get('explanation', 'Constructed payload satisfied entry conditions and executed successfully.')}[/white]\n\n"
+            f"  [white]{esc(active_f.get('explanation', 'Constructed payload satisfied entry conditions and executed successfully.'))}[/white]\n\n"
             "[bold white]PROPOSED REMEDIATION:[/bold white]\n"
             f"  [white]{proposed_rem}[/white]\n\n"
             "[bold white]ADVERSARIAL VALIDATION PLAN:[/bold white]\n"

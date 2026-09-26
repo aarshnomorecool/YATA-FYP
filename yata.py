@@ -67,6 +67,30 @@ VULNERABILITY_MAPPING = {
         "cwe": "CWE-22",
         "impact": "Unauthorized File Access, Source Code Disclosure, Configuration Exposure, Sensitive Data Leakage",
         "severity": "HIGH",
+    },
+    "SSRF": {
+        "owasp": "A10:2021 – Server-Side Request Forgery",
+        "cwe": "CWE-918",
+        "impact": "Internal Network Access, Cloud Metadata Exposure, Data Exfiltration",
+        "severity": "CRITICAL",
+    },
+    "Server-Side Template Injection": {
+        "owasp": "A03:2021 – Injection",
+        "cwe": "CWE-1336",
+        "impact": "Remote Code Execution, Full Server Compromise",
+        "severity": "CRITICAL",
+    },
+    "Open Redirect": {
+        "owasp": "A01:2021 Broken Access Control",
+        "cwe": "CWE-601",
+        "impact": "Phishing, Credential Theft via Trusted-Domain Abuse",
+        "severity": "MEDIUM",
+    },
+    "Insecure Deserialization": {
+        "owasp": "A08:2021 – Software and Data Integrity Failures",
+        "cwe": "CWE-502",
+        "impact": "Remote Code Execution, Full Server Compromise",
+        "severity": "CRITICAL",
     }
 }
 

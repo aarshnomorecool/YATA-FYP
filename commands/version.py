@@ -14,7 +14,12 @@ def run(args) -> int:
         "[bold green]✓[/bold green] SQL Injection\n"
         "[bold green]✓[/bold green] Hardcoded Secret\n"
         "[bold green]✓[/bold green] Command Injection\n"
-        "[bold green]✓[/bold green] Path Traversal"
+        "[bold green]✓[/bold green] Path Traversal\n"
+        "[bold green]✓[/bold green] Cross-Site Scripting (XSS)\n"
+        "[bold green]✓[/bold green] SSRF\n"
+        "[bold green]✓[/bold green] Server-Side Template Injection (SSTI)\n"
+        "[bold green]✓[/bold green] Open Redirect\n"
+        "[bold green]✓[/bold green] Insecure Deserialization"
     )
     console.print(version_text)
     return 0

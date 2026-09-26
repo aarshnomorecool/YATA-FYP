@@ -15,6 +15,7 @@ from mutator_agent import MutatorAgent
 from red_agent import AttackPlan, RedAgent, VulnerabilityFinding
 from report_generator import ReportGenerator
 from verifier import Referee, VerificationResult
+from yata import _build_round_report
 
 from tui.state import ExecutionMode, MissionState, ScopeType, Stage
 
@@ -49,6 +50,30 @@ VULNERABILITY_MAPPING = {
         "cwe": "CWE-22",
         "impact": "Unauthorized File Access, Source Code Disclosure, Sensitive Data Leakage",
         "severity": "HIGH",
+    },
+    "SSRF": {
+        "owasp": "A10:2021 – Server-Side Request Forgery",
+        "cwe": "CWE-918",
+        "impact": "Internal Network Access, Cloud Metadata Exposure, Data Exfiltration",
+        "severity": "CRITICAL",
+    },
+    "Server-Side Template Injection": {
+        "owasp": "A03:2021 – Injection",
+        "cwe": "CWE-1336",
+        "impact": "Remote Code Execution, Full Server Compromise",
+        "severity": "CRITICAL",
+    },
+    "Open Redirect": {
+        "owasp": "A01:2021 Broken Access Control",
+        "cwe": "CWE-601",
+        "impact": "Phishing, Credential Theft via Trusted-Domain Abuse",
+        "severity": "MEDIUM",
+    },
+    "Insecure Deserialization": {
+        "owasp": "A08:2021 – Software and Data Integrity Failures",
+        "cwe": "CWE-502",
+        "impact": "Remote Code Execution, Full Server Compromise",
+        "severity": "CRITICAL",
     },
 }
 
@@ -214,6 +239,7 @@ class AssessmentEngine:
                 break
 
             self.state.current_round = round_num
+            score_before_round = self.referee.calculate_security_score(remaining_findings)
 
             # STAGE 2: HUNTER - Attack Planning & Exploit Proof
             self.state.current_stage = Stage.HUNTER
@@ -352,9 +378,9 @@ class AssessmentEngine:
                 # Wait for user decision on failure
                 failure_decision = self.failure_decision_queue.get()
                 if failure_decision == "ABORT":
+                    self.state.is_aborted = True
                     battle_status = "failed"
                     termination_reason = "Remediation failed validation and assessment was aborted."
-                    break
                 elif failure_decision == "RETRY":
                     self.log("[RECOVERY] Retrying remediation with fallback strategy...")
                     self.state.current_stage = Stage.RECOVERY
@@ -370,11 +396,39 @@ class AssessmentEngine:
                     else:
                         self.log("[RECOVERY] Alternative patch also failed validation.")
                         battle_status = "failed"
-                        break
+                        termination_reason = "Alternative remediation also failed adversarial validation."
                 elif failure_decision == "RUN_MUTATION":
-                    self.log("[RECOVERY] Re-evaluating with extended mutations...")
-                    # Allow user to inspect or continue
-                    pass
+                    self.log("[RECOVERY] Running extended mutation battery against failed patch...")
+                    self.state.current_stage = Stage.MUTATOR
+                    self.state.current_operation = "Running extended mutation battery against failed patch..."
+                    self.notify()
+
+                    extra_mutations = self.mutator_agent.generate_mutations(
+                        finding.vulnerability_type, attack_plan.payload
+                    )
+                    still_vulnerable = False
+                    for mut_p in extra_mutations:
+                        mut_check = self.referee.verify_exploit(patch_result.patched_root, finding, mut_p)
+                        mutation_attempts.append({
+                            "payload": mut_p,
+                            "bypassed": mut_check.attack_succeeded,
+                            "evidence": mut_check.evidence,
+                        })
+                        if mut_check.attack_succeeded:
+                            still_vulnerable = True
+                            patched_check = mut_check
+                            self.log(f"[MUTATOR] Extended mutation {mut_p!r} BYPASSED patch!")
+                        else:
+                            self.log(f"[MUTATOR] Extended mutation {mut_p!r} BLOCKED ✓")
+                    self.state.mutation_attempts = mutation_attempts
+
+                    if not still_vulnerable:
+                        patch_succeeded = True
+                        self.log("[RECOVERY] Patch survived the extended mutation battery!")
+                    else:
+                        self.log("[RECOVERY] Patch was bypassed by an extended mutation. Marking as failed.")
+                        battle_status = "failed"
+                        termination_reason = "Remediation failed the extended mutation battery."
 
             if patch_succeeded:
                 healed_count += 1
@@ -401,15 +455,42 @@ class AssessmentEngine:
                 raw_findings = self.red_agent.scan(current_root)
                 if self.state.scope_type == ScopeType.FILE and self.state.scope_path:
                     raw_findings = [f for f in raw_findings if str(Path(f.affected_file).resolve()) == str(self.state.scope_path.resolve())]
+                elif self.state.scope_type == ScopeType.DIRECTORY and self.state.scope_path:
+                    target_dir_str = str(self.state.scope_path.resolve())
+                    raw_findings = [f for f in raw_findings if str(Path(f.affected_file).resolve()).startswith(target_dir_str)]
                 remaining_findings = raw_findings
 
                 for f_item in self.state.findings:
                     if f_item["vulnerability_type"] == finding.vulnerability_type and f_item["line_number"] == finding.line_number:
                         f_item["status"] = "healed"
 
-                self.state.final_score = self.referee.calculate_security_score(remaining_findings)
-                self.notify()
-            else:
+            score_after = self.referee.calculate_security_score(remaining_findings)
+            round_score = self.referee.record_round(
+                round_number=round_num,
+                finding=finding,
+                attack_verification=vulnerable_check,
+                patch_verification=patched_check,
+                score_before=score_before_round,
+                score_after=score_after,
+            )
+            round_reports.append(
+                _build_round_report(
+                    round_number=round_num,
+                    finding=finding,
+                    attack_plan=attack_plan,
+                    patch_result=patch_result,
+                    vulnerable_check=vulnerable_check,
+                    patched_check=patched_check,
+                    patch_succeeded=patch_succeeded,
+                    round_score=round_score,
+                    mode=self.state.mode.value,
+                    mutation_attempts=mutation_attempts,
+                )
+            )
+            self.state.final_score = score_after
+            self.notify()
+
+            if not patch_succeeded:
                 break
 
         # STAGE 8: SCHOLAR / LEARNER - Memory Update

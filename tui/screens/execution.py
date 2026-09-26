@@ -96,6 +96,8 @@ class ExecutionScreen(Screen):
 
             header.breadcrumbs = f"Mission › {state.target_name} › {state.current_agent} › {state.current_stage.value}"
 
+            modal_stages = (Stage.HUMAN_REVIEW, Stage.FAILURE, Stage.COMPLETE)
+
             if state.current_stage == Stage.HUMAN_REVIEW and not self._is_handling_modal:
                 self._is_handling_modal = True
                 header.status = "DECISION REQUIRED"
@@ -112,9 +114,13 @@ class ExecutionScreen(Screen):
                 header.status = "COMPLETE"
                 from tui.screens.complete import CompleteScreen
                 self.app.push_screen(CompleteScreen())
-            elif state.current_stage in (Stage.HEALER, Stage.VALIDATOR, Stage.MUTATOR):
+            elif state.current_stage not in modal_stages:
+                # Any non-modal stage (DISCOVERY, HUNTER, HEALER, VALIDATOR,
+                # MUTATOR, RECOVERY) clears the latch so the next HUMAN_REVIEW/
+                # FAILURE/COMPLETE transition can open its modal again.
                 self._is_handling_modal = False
-                header.status = "RUNNING"
+                if state.current_stage in (Stage.HEALER, Stage.VALIDATOR, Stage.MUTATOR):
+                    header.status = "RUNNING"
         except Exception:
             pass
 

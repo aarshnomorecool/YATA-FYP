@@ -7,6 +7,7 @@ from textual.screen import Screen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
+from tui.markup import esc
 from tui.widgets.footer import YataFooter
 from tui.widgets.header import YataHeader
 
@@ -16,7 +17,7 @@ class HumanReviewScreen(Screen):
 
     BINDINGS = [
         Binding("i", "inspect_evidence", "Inspect Evidence"),
-        Binding("escape", "go_back", "Back"),
+        Binding("greater_than_sign", "confirm", "Confirm", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -44,7 +45,7 @@ class HumanReviewScreen(Screen):
         header.breadcrumbs = f"Mission › {target_name} › HUNTER › Human Decision Required"
 
         footer = self.query_one("#review-footer", YataFooter)
-        footer.help_text = "↑↓ Decision   ENTER Confirm   I Inspect Evidence   ESC Back"
+        footer.help_text = "↑↓ Decision   ENTER/> Confirm   I Inspect Evidence"
 
         alert_card = self.query_one("#review-alert-card", Static)
         sev = active_f.get("severity", "CRITICAL")
@@ -54,11 +55,11 @@ class HumanReviewScreen(Screen):
 
         text = (
             "[bold #F59E0B]HUMAN DECISION REQUIRED[/bold #F59E0B]\n\n"
-            f"[bold white]Vulnerability:[/bold white] [bold #00D2FF]{vuln_type}[/bold #00D2FF]\n"
-            f"[bold white]Location:[/bold white]      [cyan]{file_loc}[/cyan]\n"
-            f"[bold white]Severity:[/bold white]      [bold {sev_color}]{sev}[/bold {sev_color}]\n"
+            f"[bold white]Vulnerability:[/bold white] [bold #00D2FF]{esc(vuln_type)}[/bold #00D2FF]\n"
+            f"[bold white]Location:[/bold white]      [cyan]{esc(file_loc)}[/cyan]\n"
+            f"[bold white]Severity:[/bold white]      [bold {sev_color}]{esc(sev)}[/bold {sev_color}]\n"
             f"[bold white]Confidence:[/bold white]    [bold #00FF9D]98% (Proven via live exploit execution)[/bold #00FF9D]\n"
-            f"[bold white]Exploit Payload:[/bold white] [dim white]{active_f.get('payload', 'N/A')}[/dim white]\n\n"
+            f"[bold white]Exploit Payload:[/bold white] [dim white]{esc(active_f.get('payload', 'N/A'))}[/dim white]\n\n"
             "[dim white]HUNTER has constructed an active attack path and verified server vulnerability.\n"
             "Human oversight is required to authorize HEALER defensive patch generation.[/dim white]"
         )
@@ -86,5 +87,5 @@ class HumanReviewScreen(Screen):
         from tui.screens.evidence import EvidenceScreen
         self.app.push_screen(EvidenceScreen())
 
-    def action_go_back(self) -> None:
-        self.action_inspect_evidence()
+    def action_confirm(self) -> None:
+        self.query_one("#review-options", OptionList).action_select()

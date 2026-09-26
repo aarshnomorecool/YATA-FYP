@@ -133,6 +133,11 @@ Responsibilities:
 | Hardcoded Secret Exposure | ✓       | ✓     | ✓        |
 | Command Injection         | ✓       | ✓     | ✓        |
 | Path Traversal            | ✓       | ✓     | ✓        |
+| Cross Site Scripting (XSS)| ✓       | ✓     | ✓        |
+| SSRF                      | ✓       | ✓     | ✓        |
+| Server-Side Template Injection | ✓  | ✓     | ✓        |
+| Open Redirect             | ✓       | ✓     | ✓        |
+| Insecure Deserialization  | ✓       | ✓     | ✓        |
 
 ---
 
@@ -373,6 +378,11 @@ No functionality is lost.
 * Hardcoded Secret Exposure
 * Command Injection
 * Path Traversal
+* Cross Site Scripting (XSS)
+* SSRF
+* Server-Side Template Injection (SSTI)
+* Open Redirect
+* Insecure Deserialization
 * Adversarial Validation
 * Repository Memory
 * Native CLI Installation
@@ -381,8 +391,6 @@ No functionality is lost.
 
 ### Planned
 
-* Cross Site Scripting (XSS)
-* SSRF
 * Repository Discovery v2
 * GitHub Pull Request Automation
 * CI/CD Integration

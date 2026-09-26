@@ -93,4 +93,8 @@ class ReconAgent:
             "Path Traversal": "implemented (recon)",
             "Hardcoded Secret": "not applicable (no live-HTTP signal)",
             "Cross-Site Scripting": "framework-ready, recon check pending",
+            "SSRF": "framework-ready, recon check pending",
+            "Server-Side Template Injection": "framework-ready, recon check pending",
+            "Open Redirect": "framework-ready, recon check pending",
+            "Insecure Deserialization": "framework-ready, recon check pending",
         }

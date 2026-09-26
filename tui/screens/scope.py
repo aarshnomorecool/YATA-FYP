@@ -19,6 +19,8 @@ class ScopeSelectScreen(Screen):
 
     BINDINGS = [
         Binding("escape", "go_back", "Back"),
+        Binding("less_than_sign", "go_back", "Back", show=False),
+        Binding("greater_than_sign", "confirm", "Confirm", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -45,7 +47,7 @@ class ScopeSelectScreen(Screen):
         header.breadcrumbs = f"Target › {target_name} › Scope Selection"
 
         footer = self.query_one("#scope-footer", YataFooter)
-        footer.help_text = "↑↓ Select Scope   ENTER Confirm   ESC Back"
+        footer.help_text = "↑↓ Select Scope   ENTER/> Confirm   </ESC Back"
 
         info_box = self.query_one("#scope-target-info", Static)
         info_box.update(
@@ -100,6 +102,9 @@ class ScopeSelectScreen(Screen):
             self.app.mission_state.scope_type = ScopeType.FILE
             from tui.screens.browser import FileBrowserScreen
             self.app.push_screen(FileBrowserScreen(initial_path=self.app.mission_state.target_path, browse_mode="scope_file"))
+
+    def action_confirm(self) -> None:
+        self.query_one("#scope-options", OptionList).action_select()
 
     def action_go_back(self) -> None:
         self.app.pop_screen()

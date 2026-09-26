@@ -9,6 +9,7 @@ from textual.screen import Screen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
+from tui.markup import esc
 from tui.widgets.footer import YataFooter
 from tui.widgets.header import YataHeader
 
@@ -24,6 +25,9 @@ class CompleteScreen(Screen):
     BINDINGS = [
         Binding("r", "return_target", "Return to Target"),
         Binding("q", "exit_console", "Exit"),
+        Binding("escape", "return_target", "Back", show=False),
+        Binding("less_than_sign", "return_target", "Back", show=False),
+        Binding("greater_than_sign", "confirm", "Confirm", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -52,7 +56,7 @@ class CompleteScreen(Screen):
         header.breadcrumbs = f"Mission › {target_name} › Assessment Complete"
 
         footer = self.query_one("#complete-footer", YataFooter)
-        footer.help_text = "ENTER Select Action   R Return to Target   Q Exit"
+        footer.help_text = "ENTER/> Select Action   R/</ESC Return to Target   Q Exit"
 
         summary_box = self.query_one("#complete-summary-box", Static)
 
@@ -68,7 +72,7 @@ class CompleteScreen(Screen):
 
         text = (
             f"[bold {outcome_color}]MISSION COMPLETE — VALIDATION {outcome_label}[/bold {outcome_color}]\n\n"
-            f"[bold white]Target Repository:[/bold white]       [bold #00D2FF]{target_name}[/bold #00D2FF]\n"
+            f"[bold white]Target Repository:[/bold white]       [bold #00D2FF]{esc(target_name)}[/bold #00D2FF]\n"
             f"[bold white]Execution Mode:[/bold white]          [white]{state.mode.value.upper()}[/white]\n"
             f"[bold white]Vulnerabilities Healed:[/bold white]  [bold #00FF9D]{state.healed_count} / {len(state.findings)}[/bold #00FF9D]\n"
             f"[bold white]Validation Status:[/bold white]       [bold {outcome_color}]{state.verification_outcome.upper()}[/bold {outcome_color}]\n\n"
@@ -114,7 +118,7 @@ class CompleteScreen(Screen):
             except Exception as e:
                 content = f"Error reading report: {e}"
 
-        disp.update(f"[bold #00D2FF]REPORT PREVIEW[/bold #00D2FF]\n\n[dim white]{content}[/dim white]")
+        disp.update(f"[bold #00D2FF]REPORT PREVIEW[/bold #00D2FF]\n\n[dim white]{esc(content)}[/dim white]")
         disp.remove_class("hidden")
 
     def _toggle_findings_view(self) -> None:
@@ -127,12 +131,15 @@ class CompleteScreen(Screen):
         for idx, f in enumerate(self.app.mission_state.findings, 1):
             status = "[bold green]HEALED ✓[/bold green]" if f.get("status") == "healed" else "[bold red]ACTIVE ✗[/bold red]"
             lines.append(
-                f"  {idx}. [bold]{f.get('vulnerability_type')}[/bold] at [cyan]{f.get('file')}:{f.get('line_number')}[/cyan] "
-                f"([bold red]{f.get('severity')}[/bold red]) -> {status}"
+                f"  {idx}. [bold]{esc(f.get('vulnerability_type'))}[/bold] at [cyan]{esc(f.get('file'))}:{f.get('line_number')}[/cyan] "
+                f"([bold red]{esc(f.get('severity'))}[/bold red]) -> {status}"
             )
 
         disp.update("\n".join(lines))
         disp.remove_class("hidden")
+
+    def action_confirm(self) -> None:
+        self.query_one("#complete-options", OptionList).action_select()
 
     def action_return_target(self) -> None:
         from tui.screens.target import TargetSelectScreen

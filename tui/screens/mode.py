@@ -17,6 +17,8 @@ class ModeSelectScreen(Screen):
 
     BINDINGS = [
         Binding("escape", "go_back", "Back"),
+        Binding("less_than_sign", "go_back", "Back", show=False),
+        Binding("greater_than_sign", "confirm", "Confirm", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -42,7 +44,7 @@ class ModeSelectScreen(Screen):
         header.breadcrumbs = f"Target › {target_name} › Scope ({scope_name}) › Mode Selection"
 
         footer = self.query_one("#mode-footer", YataFooter)
-        footer.help_text = "↑↓ Select Mode   ENTER Confirm   ESC Back"
+        footer.help_text = "↑↓ Select Mode   ENTER/> Confirm   </ESC Back"
 
         self._update_description("mode:safe")
         self.query_one("#mode-options", OptionList).focus()
@@ -89,6 +91,9 @@ class ModeSelectScreen(Screen):
 
         from tui.screens.mission import MissionPreviewScreen
         self.app.push_screen(MissionPreviewScreen())
+
+    def action_confirm(self) -> None:
+        self.query_one("#mode-options", OptionList).action_select()
 
     def action_go_back(self) -> None:
         self.app.pop_screen()

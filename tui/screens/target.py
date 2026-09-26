@@ -81,6 +81,9 @@ class TargetSelectScreen(Screen):
         Binding("/", "search", "Search Repos"),
         Binding("m", "manual_path", "Enter Path"),
         Binding("q", "quit_app", "Quit"),
+        Binding("escape", "cancel_search", "Cancel Search", show=False),
+        Binding("less_than_sign", "cancel_search", "Cancel Search", show=False),
+        Binding("greater_than_sign", "confirm", "Confirm", show=False),
     ]
 
     def __init__(self) -> None:
@@ -103,7 +106,7 @@ class TargetSelectScreen(Screen):
         header.breadcrumbs = "Target › Select Repository"
 
         footer = self.query_one("#target-footer", YataFooter)
-        footer.help_text = "↑↓ Navigate   ENTER Select   / Search   B Browse   M Manual Path   Q Quit"
+        footer.help_text = "↑↓ Navigate   ENTER/> Select   / Search   B Browse   M Manual Path   Q Quit"
 
         self._discover_recent_repositories()
         self._populate_list()
@@ -228,6 +231,18 @@ class TargetSelectScreen(Screen):
             # Search selection: pick first matching
             if self._all_options and self._all_options[0][2]:
                 self._select_repo(self._all_options[0][2])
+
+    def action_cancel_search(self) -> None:
+        search_input = self.query_one("#search-input", Input)
+        if not search_input.has_class("hidden"):
+            search_input.add_class("hidden")
+            search_input.value = ""
+            search_input.placeholder = "Search repositories... (Press ESC to cancel search)"
+            self._populate_list()
+            self.query_one("#repo-list", OptionList).focus()
+
+    def action_confirm(self) -> None:
+        self.query_one("#repo-list", OptionList).action_select()
 
     def action_quit_app(self) -> None:
         self.app.exit(0)

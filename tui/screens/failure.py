@@ -7,6 +7,7 @@ from textual.screen import Screen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
+from tui.markup import esc
 from tui.widgets.footer import YataFooter
 from tui.widgets.header import YataHeader
 
@@ -16,7 +17,7 @@ class FailureScreen(Screen):
 
     BINDINGS = [
         Binding("i", "inspect_failure", "Inspect Failure"),
-        Binding("escape", "abort_action", "Abort"),
+        Binding("greater_than_sign", "confirm", "Confirm", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -44,16 +45,16 @@ class FailureScreen(Screen):
         header.breadcrumbs = f"Mission › {target_name} › VALIDATOR › Adversarial Validation Failed"
 
         footer = self.query_one("#failure-footer", YataFooter)
-        footer.help_text = "↑↓ Select Action   ENTER Confirm   I Inspect Failure   ESC Abort"
+        footer.help_text = "↑↓ Select Action   ENTER/> Confirm   I Inspect Failure"
 
         alert_box = self.query_one("#failure-alert-box", Static)
         text = (
             "[bold #FF3366]VALIDATION FAILED[/bold #FF3366]\n\n"
             "[bold white]The remediation did not survive adversarial validation.[/bold white]\n"
             "[bold #FF3366]YATA will NOT mark this vulnerability as resolved.[/bold #FF3366]\n\n"
-            f"[dim white]Vulnerability:[/] [bold #00D2FF]{vuln_type}[/bold #00D2FF]\n"
-            f"[dim white]Target Location:[/] [cyan]{fail_info.get('file', 'app.py')}:{fail_info.get('line_number', 0)}[/cyan]\n"
-            f"[dim white]Bypass Proof:[/]    [white]{fail_info.get('evidence', 'Exploit succeeded against patched sandbox.')}[/white]\n\n"
+            f"[dim white]Vulnerability:[/] [bold #00D2FF]{esc(vuln_type)}[/bold #00D2FF]\n"
+            f"[dim white]Target Location:[/] [cyan]{esc(fail_info.get('file', 'app.py'))}:{fail_info.get('line_number', 0)}[/cyan]\n"
+            f"[dim white]Bypass Proof:[/]    [white]{esc(fail_info.get('evidence', 'Exploit succeeded against patched sandbox.'))}[/white]\n\n"
             "[dim]A patch is never accepted merely because it looks correct.\n"
             "Live attacks proved that this remediation remains vulnerable.[/dim]"
         )
@@ -80,6 +81,9 @@ class FailureScreen(Screen):
     def action_inspect_failure(self) -> None:
         from tui.screens.evidence import EvidenceScreen
         self.app.push_screen(EvidenceScreen())
+
+    def action_confirm(self) -> None:
+        self.query_one("#failure-options", OptionList).action_select()
 
     def action_abort_action(self) -> None:
         self._send_decision("ABORT")
