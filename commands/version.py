@@ -19,7 +19,11 @@ def run(args) -> int:
         "[bold green]✓[/bold green] SSRF\n"
         "[bold green]✓[/bold green] Server-Side Template Injection (SSTI)\n"
         "[bold green]✓[/bold green] Open Redirect\n"
-        "[bold green]✓[/bold green] Insecure Deserialization"
+        "[bold green]✓[/bold green] Insecure Deserialization\n\n"
+        "[bold white]Supported Languages[/bold white]\n\n"
+        "[bold green]✓[/bold green] Python\n"
+        "[bold green]✓[/bold green] JavaScript / Node.js\n"
+        "[bold green]✓[/bold green] TypeScript"
     )
     console.print(version_text)
     return 0

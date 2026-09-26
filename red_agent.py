@@ -12,6 +12,7 @@ from llm_client import LLMClient
 # language here does nothing until a detector actually declares that language.
 LANGUAGE_EXTENSIONS: dict[str, set[str]] = {
     "python": {".py"},
+    "javascript": {".js", ".mjs", ".cjs", ".ts"},
 }
 
 
@@ -26,6 +27,7 @@ class VulnerabilityFinding:
     detector_id: str
     metadata: dict[str, object] = field(default_factory=dict)
     source: str = "yata"
+    language: str = "python"
 
 
 @dataclass(slots=True)
@@ -1136,17 +1138,22 @@ class RedAgent:
         detectors: list[VulnerabilityDetector] | None = None,
     ) -> None:
         self.llm = llm_client or LLMClient()
-        self.detectors = detectors or [
-            SQLInjectionDetector(),
-            HardcodedSecretDetector(),
-            CommandInjectionDetector(),
-            PathTraversalDetector(),
-            CrossSiteScriptingDetector(),
-            ServerSideRequestForgeryDetector(),
-            ServerSideTemplateInjectionDetector(),
-            OpenRedirectDetector(),
-            InsecureDeserializationDetector(),
-        ]
+        if detectors is None:
+            from js_detectors import ALL_JS_DETECTORS
+
+            detectors = [
+                SQLInjectionDetector(),
+                HardcodedSecretDetector(),
+                CommandInjectionDetector(),
+                PathTraversalDetector(),
+                CrossSiteScriptingDetector(),
+                ServerSideRequestForgeryDetector(),
+                ServerSideTemplateInjectionDetector(),
+                OpenRedirectDetector(),
+                InsecureDeserializationDetector(),
+                *(detector_cls() for detector_cls in ALL_JS_DETECTORS),
+            ]
+        self.detectors = detectors
         self._detectors_by_language: dict[str, list[VulnerabilityDetector]] = {}
         for detector in self.detectors:
             self._detectors_by_language.setdefault(detector.language, []).append(detector)
@@ -1160,7 +1167,7 @@ class RedAgent:
         for source_file in target_root.rglob("*"):
             if not source_file.is_file():
                 continue
-            if any(part in (".yata", ".git", ".venv", "__pycache__") for part in source_file.parts):
+            if any(part in (".yata", ".git", ".venv", "__pycache__", "node_modules", "dist", "build") for part in source_file.parts):
                 continue
             language = extension_to_language.get(source_file.suffix.lower())
             if language is None:
@@ -1168,6 +1175,7 @@ class RedAgent:
             for detector in self._detectors_by_language.get(language, []):
                 detector_findings = detector.scan(source_file)
                 for finding in detector_findings:
+                    finding.language = detector.language
                     finding.metadata.setdefault("relative_file", str(source_file.relative_to(target_root)))
                 findings.extend(detector_findings)
         return self.prioritize(findings)

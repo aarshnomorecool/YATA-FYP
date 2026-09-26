@@ -24,3 +24,8 @@ dist/
 
 # Virtual environments
 .venv/
+
+# Node.js runtime used to execute/verify JS & TS target repositories
+node_modules/
+package-lock.json
+*.tsbuildinfo

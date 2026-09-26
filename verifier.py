@@ -46,9 +46,11 @@ class Referee:
 
     def verify_exploit(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
         slug = re.sub(r"[^a-z0-9]+", "_", finding.vulnerability_type.lower())
-        verifier = getattr(self, f"_verify_{slug}", None)
+        language = getattr(finding, "language", "python")
+        method_name = f"_verify_js_{slug}" if language == "javascript" else f"_verify_{slug}"
+        verifier = getattr(self, method_name, None)
         if verifier is None:
-            raise ValueError(f"No validator strategy registered for {finding.vulnerability_type}")
+            raise ValueError(f"No validator strategy registered for {finding.vulnerability_type} ({language})")
         return verifier(app_root.resolve(), finding, payload)
 
     def calculate_security_score(self, findings: list[VulnerabilityFinding]) -> int:
@@ -462,6 +464,220 @@ class Referee:
             attack_succeeded=attack_succeeded,
             status_code=response.status_code,
             response_text=body,
+            evidence=evidence,
+        )
+
+    # ------------------------------------------------------------------
+    # JavaScript / TypeScript verifiers.
+    #
+    # There is no WSGI test_client() equivalent for Node, so these actually
+    # spawn the target app as a real subprocess bound to a real loopback
+    # port (see js_runtime.NodeAppProcess) and issue real HTTP requests --
+    # the same "prove it happened at runtime" standard as the Python
+    # verifiers above, just over a socket instead of an in-process test
+    # client.
+    # ------------------------------------------------------------------
+
+    def _verify_js_command_injection(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        from js_runtime import NodeAppProcess, detect_entry_file
+
+        profile = self._load_profile(app_root).get("command_injection", {})
+        method = str(profile.get("method", "GET")).upper()
+        path = str(profile.get("path", "/ping"))
+        params = dict(profile.get("params", {"host": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 200))
+        request_values = {k: (payload if v == "__PAYLOAD__" else v) for k, v in params.items()}
+
+        entry_file = detect_entry_file(app_root)
+        with NodeAppProcess(app_root, entry_file) as app:
+            result = app.request(method, path, params=request_values, data=request_values)
+
+        import getpass
+        username = getpass.getuser()
+        body = result.body
+        is_yata_success = "YATA_SUCCESS" in body
+        is_user = username.lower() in body.lower()
+        attack_succeeded = (is_yata_success or is_user) and result.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the payload executed a command on the Node process."
+            if attack_succeeded
+            else "Runtime exploit no longer executed a command successfully."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=result.status_code,
+            response_text=body,
+            evidence=evidence,
+        )
+
+    def _verify_js_path_traversal(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        from js_runtime import NodeAppProcess, detect_entry_file
+
+        profile = self._load_profile(app_root).get("path_traversal", {})
+        method = str(profile.get("method", "GET")).upper()
+        path = str(profile.get("path", "/download"))
+        params = dict(profile.get("params", {"file": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 200))
+        request_values = {k: (payload if v == "__PAYLOAD__" else v) for k, v in params.items()}
+
+        entry_file = detect_entry_file(app_root)
+        with NodeAppProcess(app_root, entry_file) as app:
+            result = app.request(method, path, params=request_values, data=request_values)
+
+        attack_succeeded = "YATA_TRAVERSAL_SUCCESS" in result.body and result.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; retrieved YATA_TRAVERSAL_SUCCESS."
+            if attack_succeeded
+            else "Runtime exploit blocked or failed to retrieve YATA_TRAVERSAL_SUCCESS."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=result.status_code,
+            response_text=result.body,
+            evidence=evidence,
+        )
+
+    def _verify_js_sql_injection(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        from js_runtime import NodeAppProcess, detect_entry_file
+
+        profile = self._load_profile(app_root).get("sql_injection", {})
+        method = str(profile.get("method", "POST")).upper()
+        path = str(profile.get("path", "/login"))
+        params = dict(profile.get("params", {"username": "__PAYLOAD__", "password": "anything"}))
+        success_contains = str(profile.get("success_contains", "Welcome"))
+        success_status_code = int(profile.get("success_status_code", 200))
+        request_values = {k: (payload if v == "__PAYLOAD__" else v) for k, v in params.items()}
+
+        entry_file = detect_entry_file(app_root)
+        with NodeAppProcess(app_root, entry_file) as app:
+            result = app.request(method, path, params=request_values, data=request_values)
+
+        attack_succeeded = success_contains in result.body and result.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the payload triggered the success marker {success_contains!r}."
+            if attack_succeeded
+            else f"Runtime exploit no longer reached the expected success marker {success_contains!r}."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=result.status_code,
+            response_text=result.body,
+            evidence=evidence,
+        )
+
+    def _verify_js_cross_site_scripting(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        from js_runtime import NodeAppProcess, detect_entry_file
+
+        profile = self._load_profile(app_root).get("cross_site_scripting", {})
+        method = str(profile.get("method", "GET")).upper()
+        path = str(profile.get("path", "/greet"))
+        params = dict(profile.get("params", {"name": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 200))
+        request_values = {k: (payload if v == "__PAYLOAD__" else v) for k, v in params.items()}
+
+        entry_file = detect_entry_file(app_root)
+        with NodeAppProcess(app_root, entry_file) as app:
+            result = app.request(method, path, params=request_values, data=request_values)
+
+        attack_succeeded = payload in result.body and result.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the payload was reflected unescaped in the HTML response."
+            if attack_succeeded
+            else "Runtime exploit blocked; the payload was escaped or not reflected in the response."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=result.status_code,
+            response_text=result.body,
+            evidence=evidence,
+        )
+
+    def _verify_js_ssrf(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        import http.server
+        import threading
+        from urllib.parse import urlsplit, urlunsplit
+
+        from js_runtime import NodeAppProcess, detect_entry_file
+
+        marker_body = b"YATA_SSRF_SUCCESS: internal resource disclosed"
+
+        class _MarkerHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 (BaseHTTPRequestHandler API)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(marker_body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        marker_server = http.server.HTTPServer(("127.0.0.1", 0), _MarkerHandler)
+        marker_port = marker_server.server_address[1]
+        marker_thread = threading.Thread(target=marker_server.serve_forever, daemon=True)
+        marker_thread.start()
+
+        try:
+            parts = urlsplit(payload)
+            host = parts.hostname or "127.0.0.1"
+            netloc_host = f"[{host}]" if ":" in host else host
+            rewritten_payload = urlunsplit(
+                (parts.scheme or "http", f"{netloc_host}:{marker_port}", parts.path or "/", parts.query, parts.fragment)
+            )
+
+            profile = self._load_profile(app_root).get("ssrf", {})
+            method = str(profile.get("method", "GET")).upper()
+            path = str(profile.get("path", "/fetch"))
+            params = dict(profile.get("params", {"url": "__PAYLOAD__"}))
+            success_status_code = int(profile.get("expected_status", 200))
+            request_values = {k: (rewritten_payload if v == "__PAYLOAD__" else v) for k, v in params.items()}
+
+            entry_file = detect_entry_file(app_root)
+            with NodeAppProcess(app_root, entry_file) as app:
+                result = app.request(method, path, params=request_values, data=request_values)
+        finally:
+            marker_server.shutdown()
+            marker_server.server_close()
+
+        attack_succeeded = "YATA_SSRF_SUCCESS" in result.body and result.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the server issued an outbound request to {payload!r} "
+            "and disclosed the internal response."
+            if attack_succeeded
+            else "Runtime exploit blocked; the server rejected or did not forward the request to the internal target."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=result.status_code,
+            response_text=result.body,
+            evidence=evidence,
+        )
+
+    def _verify_js_open_redirect(self, app_root: Path, finding: VulnerabilityFinding, payload: str) -> VerificationResult:
+        from js_runtime import NodeAppProcess, detect_entry_file
+
+        profile = self._load_profile(app_root).get("open_redirect", {})
+        method = str(profile.get("method", "GET")).upper()
+        path = str(profile.get("path", "/goto"))
+        params = dict(profile.get("params", {"next": "__PAYLOAD__"}))
+        success_status_code = int(profile.get("expected_status", 302))
+        request_values = {k: (payload if v == "__PAYLOAD__" else v) for k, v in params.items()}
+
+        entry_file = detect_entry_file(app_root)
+        with NodeAppProcess(app_root, entry_file) as app:
+            result = app.request(method, path, params=request_values, data=request_values, allow_redirects=False)
+
+        location = result.headers.get("Location", "")
+        attack_succeeded = location == payload and result.status_code == success_status_code
+        evidence = (
+            f"Runtime exploit reproduced against {path}; the server issued a redirect straight to the "
+            f"attacker-controlled target {payload!r}."
+            if attack_succeeded
+            else "Runtime exploit blocked; the server did not redirect to the unvalidated external target."
+        )
+        return VerificationResult(
+            attack_succeeded=attack_succeeded,
+            status_code=result.status_code,
+            response_text=location,
             evidence=evidence,
         )
 

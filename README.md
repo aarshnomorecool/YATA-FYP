@@ -127,17 +127,45 @@ Responsibilities:
 
 # Supported Vulnerabilities
 
-| Vulnerability             | Exploit | Patch | Validate |
-| ------------------------- | ------- | ----- | -------- |
-| SQL Injection             | ✓       | ✓     | ✓        |
-| Hardcoded Secret Exposure | ✓       | ✓     | ✓        |
-| Command Injection         | ✓       | ✓     | ✓        |
-| Path Traversal            | ✓       | ✓     | ✓        |
-| Cross Site Scripting (XSS)| ✓       | ✓     | ✓        |
-| SSRF                      | ✓       | ✓     | ✓        |
-| Server-Side Template Injection | ✓  | ✓     | ✓        |
-| Open Redirect             | ✓       | ✓     | ✓        |
-| Insecure Deserialization  | ✓       | ✓     | ✓        |
+| Vulnerability             | Exploit | Patch | Validate | Languages         |
+| ------------------------- | ------- | ----- | -------- | ------------------ |
+| SQL Injection             | ✓       | ✓     | ✓        | Python, JS/TS       |
+| Hardcoded Secret Exposure | ✓       | ✓     | ✓        | Python              |
+| Command Injection         | ✓       | ✓     | ✓        | Python, JS/TS       |
+| Path Traversal            | ✓       | ✓     | ✓        | Python, JS/TS       |
+| Cross Site Scripting (XSS)| ✓       | ✓     | ✓        | Python, JS/TS       |
+| SSRF                      | ✓       | ✓     | ✓        | Python, JS/TS       |
+| Open Redirect             | ✓       | ✓     | ✓        | Python, JS/TS       |
+| Server-Side Template Injection | ✓  | ✓     | ✓        | Python              |
+| Insecure Deserialization  | ✓       | ✓     | ✓        | Python              |
+
+---
+
+# Supported Languages
+
+| Language              | Detect | Patch | Runtime Validation                          |
+| ---------------------- | ------ | ----- | -------------------------------------------- |
+| Python (Flask)          | ✓      | ✓     | In-process (Flask `test_client`)             |
+| JavaScript (Node/Express) | ✓    | ✓     | Real subprocess over HTTP (`node`)           |
+| TypeScript (`ts-node`)  | ✓      | ✓     | Real subprocess over HTTP (`ts-node --transpile-only`) |
+
+JavaScript/TypeScript detection and patching work directly on source text
+(no AST dependency); runtime exploitation and validation start the target
+app as a real Node process on a loopback port and issue real HTTP requests
+against it -- the same "prove it happened" standard as the Flask path, just
+over a socket instead of an in-process test client.
+
+Running or assessing a JS/TS repository requires the Node-side runtime
+dependencies once:
+
+```bash
+npm install
+```
+
+This installs `express`, `axios`, `typescript`, and `ts-node` into
+`node_modules/` at the project root (gitignored, same as `.venv/`) -- it does
+not affect the Python CLI itself, only the ability to execute/verify
+JavaScript and TypeScript target repositories.
 
 ---
 
@@ -388,6 +416,7 @@ No functionality is lost.
 * Native CLI Installation
 * HTML Reporting
 * Multi Repository Assessment
+* Multi-Language Support (JavaScript / Node.js, TypeScript)
 
 ### Planned
 
@@ -395,6 +424,8 @@ No functionality is lost.
 * GitHub Pull Request Automation
 * CI/CD Integration
 * Watch Mode
+* Broader JS framework coverage (NestJS, Fastify, Koa) and additional sinks (`eval`, deserialization)
+* Additional languages (Java, Go, PHP, Ruby)
 
 ---
 

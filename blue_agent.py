@@ -24,6 +24,7 @@ class PatchResult:
 
 class PatchStrategy:
     vulnerability_type = "Generic"
+    language = "python"
 
     def apply_source(self, source: str, finding: VulnerabilityFinding) -> str:
         raise NotImplementedError
@@ -870,20 +871,29 @@ class BlueAgent:
         self,
         *,
         llm_client: LLMClient | None = None,
-        strategies: dict[str, PatchStrategy] | None = None,
+        strategies: dict[tuple[str, str], PatchStrategy] | None = None,
     ) -> None:
         self.llm = llm_client or LLMClient()
-        self.strategies = strategies or {
-            SQLInjectionPatchStrategy.vulnerability_type: SQLInjectionPatchStrategy(),
-            HardcodedSecretPatchStrategy.vulnerability_type: HardcodedSecretPatchStrategy(),
-            CommandInjectionPatchStrategy.vulnerability_type: CommandInjectionPatchStrategy(),
-            PathTraversalPatchStrategy.vulnerability_type: PathTraversalPatchStrategy(),
-            CrossSiteScriptingPatchStrategy.vulnerability_type: CrossSiteScriptingPatchStrategy(),
-            SSRFPatchStrategy.vulnerability_type: SSRFPatchStrategy(),
-            ServerSideTemplateInjectionPatchStrategy.vulnerability_type: ServerSideTemplateInjectionPatchStrategy(),
-            OpenRedirectPatchStrategy.vulnerability_type: OpenRedirectPatchStrategy(),
-            InsecureDeserializationPatchStrategy.vulnerability_type: InsecureDeserializationPatchStrategy(),
-        }
+        if strategies is None:
+            from js_patches import ALL_JS_PATCH_STRATEGIES
+
+            python_strategies: list[PatchStrategy] = [
+                SQLInjectionPatchStrategy(),
+                HardcodedSecretPatchStrategy(),
+                CommandInjectionPatchStrategy(),
+                PathTraversalPatchStrategy(),
+                CrossSiteScriptingPatchStrategy(),
+                SSRFPatchStrategy(),
+                ServerSideTemplateInjectionPatchStrategy(),
+                OpenRedirectPatchStrategy(),
+                InsecureDeserializationPatchStrategy(),
+            ]
+            js_strategies = [strategy_cls() for strategy_cls in ALL_JS_PATCH_STRATEGIES]
+            strategies = {
+                (strategy.vulnerability_type, strategy.language): strategy
+                for strategy in (*python_strategies, *js_strategies)
+            }
+        self.strategies = strategies
         self.verbose = False
 
     def generate_patch(self, target_root: Path, finding: VulnerabilityFinding) -> PatchResult:
@@ -894,7 +904,7 @@ class BlueAgent:
             import fallback_patches
             return fallback_patches.generate_patch(target_root, finding)
 
-        strategy = self.strategies.get(finding.vulnerability_type)
+        strategy = self.strategies.get((finding.vulnerability_type, getattr(finding, "language", "python")))
         if strategy is None:
             raise ValueError(f"No patch strategy registered for {finding.vulnerability_type}")
 
