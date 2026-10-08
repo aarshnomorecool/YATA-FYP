@@ -8,6 +8,7 @@ from textual.screen import Screen
 from textual.widgets import RichLog, Static
 
 from tui.engine import AssessmentEngine
+from tui.markup import esc
 from tui.state import MissionState, Stage
 from tui.widgets.footer import YataFooter
 from tui.widgets.header import YataHeader
@@ -71,7 +72,7 @@ class ExecutionScreen(Screen):
     def _append_log(self, message: str) -> None:
         try:
             log_widget = self.query_one("#exec-log", RichLog)
-            log_widget.write(f"[dim]{message}[/dim]")
+            log_widget.write(f"[dim]{esc(message)}[/dim]")
         except Exception:
             pass
 

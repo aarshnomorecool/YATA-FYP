@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -154,6 +156,128 @@ class DockerBackend(SandboxBackend):
             return SandboxResult(-1, partial, True, self.name, self.isolated)
         output = completed.stdout[:MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
         return SandboxResult(completed.returncode, output, False, self.name, self.isolated)
+
+
+def _windows_job_with_limits(process: subprocess.Popen, memory_limit_mb: int):
+    """Put `process` (and anything it later spawns) in a Job Object that kills
+    the whole tree when closed and caps per-process memory. Returns the job
+    handle, or None if the OS refuses -- callers still kill the tree by pid."""
+    import ctypes
+    from ctypes import wintypes
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class BASIC_LIMITS(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class EXTENDED_LIMITS(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", BASIC_LIMITS), ("IoInfo", IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+
+    limits = EXTENDED_LIMITS()
+    limits.BasicLimitInformation.LimitFlags = 0x2000 | 0x100  # KILL_ON_JOB_CLOSE | PROCESS_MEMORY
+    limits.ProcessMemoryLimit = memory_limit_mb * 1024 * 1024
+    ok = kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+    if not ok or not kernel32.AssignProcessToJobObject(job, int(process._handle)):
+        kernel32.CloseHandle(job)
+        return None
+    return job
+
+
+class ConfinedProcess:
+    """A long-running child (e.g. a target web app) whose whole process tree is
+    stopped together, whose output goes to a file (so a chatty app can never
+    fill a pipe and freeze), and which cannot be orphaned."""
+
+    def __init__(self, popen: subprocess.Popen, log_path: Path, job) -> None:
+        self.popen = popen
+        self.log_path = log_path
+        self._job = job
+
+    def poll(self) -> int | None:
+        return self.popen.poll()
+
+    def read_output(self) -> str:
+        try:
+            return self.log_path.read_text(encoding="utf-8", errors="replace")[-MAX_OUTPUT_BYTES:]
+        except OSError:
+            return ""
+
+    def stop(self) -> None:
+        if self.popen.poll() is None:
+            _kill_tree(self.popen)
+            try:
+                self.popen.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        if self._job is not None:
+            import ctypes
+            ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(self._job))
+            self._job = None
+        if sys.platform != "win32":
+            try:
+                os.killpg(self.popen.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        try:
+            self.log_path.unlink()
+        except OSError:
+            pass
+
+
+def spawn_confined(
+    argv: list[str], cwd: Path, *, env: dict[str, str], memory_limit_mb: int = 1024
+) -> ConfinedProcess:
+    log_fd, log_name = tempfile.mkstemp(prefix="yata_proc_", suffix=".log")
+    log_file = os.fdopen(log_fd, "wb")
+    kwargs: dict = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+        try:
+            import resource
+
+            limit = memory_limit_mb * 1024 * 1024
+
+            def _limit_memory() -> None:
+                resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+            kwargs["preexec_fn"] = _limit_memory
+        except ImportError:
+            pass
+    try:
+        popen = subprocess.Popen(
+            argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT, **kwargs
+        )
+    finally:
+        log_file.close()
+
+    job = _windows_job_with_limits(popen, memory_limit_mb) if sys.platform == "win32" else None
+    return ConfinedProcess(popen, Path(log_name), job)
 
 
 def get_backend(prefer_isolated: bool = True) -> SandboxBackend:

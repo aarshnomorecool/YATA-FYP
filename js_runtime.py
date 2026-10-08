@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import shutil
 import socket
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import requests
+
+from sandbox import ConfinedProcess, spawn_confined
 
 
 class NodeAppStartupError(RuntimeError):
@@ -52,7 +53,7 @@ class NodeAppProcess:
         self.app_root = app_root
         self.entry_file = entry_file
         self.port = _free_port()
-        self.process: subprocess.Popen | None = None
+        self.process: ConfinedProcess | None = None
 
     def __enter__(self) -> "NodeAppProcess":
         is_typescript = self.entry_file.endswith(".ts")
@@ -69,19 +70,10 @@ class NodeAppProcess:
                 raise NodeAppStartupError("node executable not found on PATH")
             command = [node_bin, self.entry_file]
 
-        self.process = subprocess.Popen(
-            command,
-            cwd=str(self.app_root),
-            env=_child_env(self.port),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        self.process = spawn_confined(command, self.app_root, env=_child_env(self.port))
 
         if not _wait_for_port(self.port):
-            output = ""
-            if self.process.poll() is not None and self.process.stdout:
-                output = self.process.stdout.read()
+            output = self.process.read_output()
             self.__exit__(None, None, None)
             raise NodeAppStartupError(
                 f"Node app in {self.app_root} did not start listening on port {self.port}.\n{output}"
@@ -91,13 +83,7 @@ class NodeAppProcess:
     def __exit__(self, exc_type, exc, tb) -> None:
         if self.process is None:
             return
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=3)
+        self.process.stop()
         self.process = None
 
     def request(
@@ -147,6 +133,8 @@ def _child_env(port: int) -> dict[str, str]:
     import os
 
     env = dict(os.environ)
+    for secret_name in ("NVIDIA_API_KEY", "NGC_API_KEY"):
+        env.pop(secret_name, None)
     env["PORT"] = str(port)
 
     # Patched copies are written to a temp directory outside the project

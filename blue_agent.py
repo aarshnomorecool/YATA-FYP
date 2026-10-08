@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ast
+import importlib
+import importlib.util
 import re
 import shutil
 import tempfile
@@ -9,6 +11,42 @@ from pathlib import Path
 
 from llm_client import LLMClient
 from red_agent import VulnerabilityFinding
+
+
+def python_source_is_loadable(source: str) -> bool:
+    """True if `source` parses and every import of an *installed* module asks
+    for names that module really provides (e.g. flask 3 has no `escape`).
+    Modules that are not installed (the project's own files) are not judged."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+            names: list[str] = []
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            modules = [node.module]
+            names = [alias.name for alias in node.names if alias.name != "*"]
+        else:
+            continue
+
+        for module_name in modules:
+            try:
+                if importlib.util.find_spec(module_name) is None:
+                    continue
+                module = importlib.import_module(module_name)
+            except Exception:
+                continue
+            for name in names:
+                if hasattr(module, name):
+                    continue
+                try:
+                    importlib.import_module(f"{module_name}.{name}")
+                except Exception:
+                    return False
+    return True
 
 
 @dataclass(slots=True)
@@ -934,7 +972,11 @@ class BlueAgent:
         )
 
         llm_source = self._extract_code_candidate(patch_llm_response.content)
-        if llm_source and strategy.is_safe(llm_source, finding):
+        if (
+            llm_source
+            and strategy.is_safe(llm_source, finding)
+            and (strategy.language != "python" or python_source_is_loadable(llm_source))
+        ):
             patched_source = llm_source
 
         patched_copy_file.write_text(patched_source, encoding="utf-8")

@@ -7,7 +7,7 @@
 [![GNU GPL v3 License](https://img.shields.io/badge/License-GPLv3-blue.svg?logo=gnu&logoColor=white)](LICENSE-GPL-3.0)
 ![Static Badge](https://img.shields.io/badge/nVIDIA-LLMs-green)
 
-> The Cybersecurity Ouroboros(
+> The Cybersecurity Ouroboros
 
 An autonomous security agent that attacks a codebase, heals the vulnerabilities it proves, attacks its own remediations, and learns from every assessment.
 
@@ -174,8 +174,8 @@ JavaScript and TypeScript target repositories.
 ## Clone Repository
 
 ```bash
-git clone https://github.com/aarshnomorecool/yata.git
-cd yata
+git clone https://github.com/aarshnomorecool/YATA-FYP.git
+cd YATA-FYP
 ```
 
 ## Create Virtual Environment
@@ -209,7 +209,7 @@ yata version
 Expected:
 
 ```text
-YATA v0.8.1
+YATA v0.9.9
 ```
 
 ---
@@ -315,6 +315,19 @@ yata version
 Display version information.
 
 ```bash
+yata recon <base_url>
+```
+
+Reconnaissance against a running web application.
+
+```bash
+yata tui [repository]
+```
+
+Launch the interactive terminal console: target, scope and mode selection,
+live execution, human review, and a post-mission chat.
+
+```bash
 yata chat <repository>
 ```
 
@@ -354,6 +367,16 @@ Tracked information:
 YATA does not simply assess repositories.
 
 It remembers them.
+
+---
+
+# Evidence Gate
+
+Every round in a report carries a structured proof bundle: a proof ID, the
+payload, and the response captured before and after the patch. A round is
+marked `PROVEN` only when the exploit actually reproduced at runtime *and*
+the payload, evidence string, and captured response are all present.
+Anything missing is listed explicitly as `UNPROVEN`, never quietly accepted.
 
 ---
 
