@@ -22,5 +22,5 @@ dependencies = [
 yata = "yata:main"
 
 [tool.setuptools]
-py-modules = ["yata", "blue_agent", "red_agent", "verifier", "report_generator", "llm_client", "attack_library", "fallback_patches", "learner_agent", "mutator_agent", "js_detectors", "js_patches", "js_runtime", "chat_agent"]
+py-modules = ["yata", "blue_agent", "red_agent", "verifier", "report_generator", "llm_client", "attack_library", "fallback_patches", "learner_agent", "mutator_agent", "js_detectors", "js_patches", "js_runtime", "chat_agent", "tool_output"]
 packages = ["commands", "recon", "tui", "tui.widgets", "tui.screens"]

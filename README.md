@@ -320,11 +320,16 @@ yata chat <repository>
 
 Chat with YATA about a repository. Runs a quick read-only scan for context,
 then opens a conversational Q&A loop grounded in what was found -- no
-patching or exploitation happens here, and (for now) the chat can't take any
-actions itself; it only discusses the snapshot it started with. Requires
-`NVIDIA_API_KEY` in `.env`; there's no offline fallback for open-ended
-conversation. The same chat is also reachable from the TUI's mission-complete
-screen, grounded in the assessment that just ran instead of a fresh scan.
+patching or exploitation happens here. The assistant has two read-only tools
+it can call itself, mid-conversation: `rescan()` (re-runs HUNTER's discovery
+live) and `read_file("relative/path")` (reads a file from the target
+repository, sandboxed to that repository and capped at 20KB). Tool calls use
+a simple text protocol rather than the model's native function-calling, so
+it works reliably regardless of the underlying model's function-calling
+support. Requires `NVIDIA_API_KEY` in `.env`; there's no offline fallback for
+open-ended conversation. The same chat is also reachable from the TUI's
+mission-complete screen, grounded in the assessment that just ran instead of
+a fresh scan.
 
 ---
 
@@ -430,6 +435,7 @@ No functionality is lost.
 * Multi Repository Assessment
 * Multi-Language Support (JavaScript / Node.js, TypeScript)
 * Mission-Grounded Chat (CLI + TUI, read-only Q&A)
+* Agentic Chat Tools v1 (live `rescan()` and sandboxed `read_file()`, text-protocol tool calling, bounded output)
 
 ### Planned
 
@@ -439,7 +445,7 @@ No functionality is lost.
 * Watch Mode
 * Broader JS framework coverage (NestJS, Fastify, Koa) and additional sinks (`eval`, deserialization)
 * Additional languages (Java, Go, PHP, Ruby)
-* Agentic chat tools (live rescan, file reads, and eventually real exploitation tooling like nmap -- chat currently only sees a fixed snapshot, it can't act)
+* Further agentic chat tools (real exploitation tooling like nmap, behind a sandboxed exec layer -- v1 only covers read-only rescan/read_file)
 
 ---
 
