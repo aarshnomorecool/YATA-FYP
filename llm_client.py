@@ -107,6 +107,9 @@ class LLMClient:
     }
     execution_mode = "nvidia_assisted"
     fallback_message_printed = False
+    # The TUI owns the terminal; any Rich spinner/print from here would be
+    # written straight over its screen, so it sets this before launching.
+    quiet = False
 
     def __init__(
         self,
@@ -219,7 +222,7 @@ class LLMClient:
         stop_event = None
         thread = None
 
-        if request_type is not None:
+        if request_type is not None and not LLMClient.quiet:
             if request_type == "hunter":
                 console.print("HUNTER      → Requesting AI analysis...")
                 prefix = "HUNTER      "
@@ -306,9 +309,10 @@ class LLMClient:
             LLMClient.execution_mode = "autonomous_fallback"
             if not LLMClient.fallback_message_printed:
                 LLMClient.fallback_message_printed = True
-                console.print("\nAutonomous Fallback Mode Activated\n")
-                console.print("NVIDIA API unavailable or timed out.")
-                console.print("Switching to offline deterministic models.\n")
+                if not LLMClient.quiet:
+                    console.print("\nAutonomous Fallback Mode Activated\n")
+                    console.print("NVIDIA API unavailable or timed out.")
+                    console.print("Switching to offline deterministic models.\n")
         return LLMResponse(
             success=False,
             content=fallback_text,

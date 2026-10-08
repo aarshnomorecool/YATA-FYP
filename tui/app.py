@@ -49,5 +49,8 @@ class YataTuiApp(App[int]):
 
 def run_tui(initial_target: Path | None = None, initial_mode: str | None = None) -> int:
     """Launch the interactive YATA TUI console."""
+    from llm_client import LLMClient
+
+    LLMClient.quiet = True
     app = YataTuiApp(initial_target=initial_target, initial_mode=initial_mode)
     return app.run() or 0
