@@ -436,6 +436,7 @@ No functionality is lost.
 * Multi-Language Support (JavaScript / Node.js, TypeScript)
 * Mission-Grounded Chat (CLI + TUI, read-only Q&A)
 * Agentic Chat Tools v1 (live `rescan()` and sandboxed `read_file()`, text-protocol tool calling, bounded output)
+* Evidence Gate (every reported exploit carries a structured proof bundle: PROVEN only if reproduced with payload, evidence, and captured response)
 
 ### Planned
 

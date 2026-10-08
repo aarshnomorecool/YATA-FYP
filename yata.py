@@ -29,7 +29,7 @@ from blue_agent import BlueAgent, PatchResult
 from mutator_agent import MutatorAgent
 from red_agent import AttackPlan, RedAgent, VulnerabilityFinding
 from report_generator import ReportGenerator
-from verifier import Referee, VerificationResult
+from verifier import Referee, VerificationResult, build_evidence_bundle
 from llm_client import LLMClient
 
 
@@ -1277,6 +1277,7 @@ def _build_round_report(
                 "evidence": patched_check.evidence,
             },
         },
+        "proof": build_evidence_bundle(finding, attack_plan.payload, vulnerable_check, patched_check),
         "mutation": {
             "attempted": bool(mutation_attempts),
             "attempts": mutation_attempts,

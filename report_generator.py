@@ -261,12 +261,14 @@ class ReportGenerator:
                 finding = rd["finding"]
                 attack = rd["attack"]
                 referee = rd["referee"]
+                proof = rd.get("proof", {})
                 exploits_proven_html += f"""
                 <li>
                     <strong>{self._escape_html(finding['vulnerability_type'])} Exploit Proof</strong>
                     <ul>
                         <li>Payload Attempted: <code>{self._escape_html(attack['payload'])}</code></li>
                         <li>Attack Succeeded: <strong>{referee['attack_succeeded']}</strong></li>
+                        <li>Evidence Gate: <strong>{self._escape_html(proof.get('proof_status', 'N/A'))}</strong> (proof id <code>{self._escape_html(proof.get('proof_id', 'N/A'))}</code>){self._escape_html(' - missing: ' + ', '.join(proof['missing'])) if proof.get('missing') else ''}</li>
                         <li>Explanation: {self._escape_html(attack['explanation'])}</li>
                     </ul>
                 </li>
@@ -696,6 +698,13 @@ class ReportGenerator:
                         f"- Location: {finding['affected_file']}:{finding['line_number']}",
                         f"- Payload: {attack['payload']}",
                         f"- Attack Succeeded: {referee['attack_succeeded']}",
+                        f"- Evidence Gate: {round_data.get('proof', {}).get('proof_status', 'N/A')} "
+                        f"(proof id {round_data.get('proof', {}).get('proof_id', 'N/A')})"
+                        + (
+                            f" - missing: {', '.join(round_data['proof']['missing'])}"
+                            if round_data.get("proof", {}).get("missing")
+                            else ""
+                        ),
                         f"- Patch Succeeded: {referee['patch_succeeded']}",
                         f"- Score: {referee['score_before']} -> {referee['score_after']} ({referee['score_delta']:+d})",
                         f"- Patch Summary: {patch['patch_text']}",

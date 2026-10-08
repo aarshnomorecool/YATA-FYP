@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import re
@@ -15,6 +16,59 @@ class VerificationResult:
     status_code: int
     response_text: str
     evidence: str
+
+
+_PROOF_EXCERPT_CHARS = 500
+
+
+def build_evidence_bundle(
+    finding: VulnerabilityFinding,
+    payload: str,
+    vulnerable_check: VerificationResult,
+    patched_check: VerificationResult,
+) -> dict:
+    """Structured proof attached to every reported round.
+
+    The evidence gate: a finding is PROVEN only if the pre-patch exploit was
+    observed to succeed AND the artifacts that let a reader re-check it (the
+    payload, the verifier's evidence, and the captured response) are present.
+    Anything missing is listed, never silently accepted.
+    """
+    relative_file = str(finding.metadata.get("relative_file", finding.affected_file))
+    missing = []
+    if not vulnerable_check.attack_succeeded:
+        missing.append("exploit_not_reproduced")
+    if not payload:
+        missing.append("payload")
+    if not vulnerable_check.evidence:
+        missing.append("evidence")
+    if not vulnerable_check.response_text:
+        missing.append("response")
+
+    digest_source = "|".join(
+        [finding.vulnerability_type, relative_file, str(finding.line_number), payload, vulnerable_check.response_text]
+    )
+
+    def _phase(check: VerificationResult) -> dict:
+        return {
+            "attack_succeeded": check.attack_succeeded,
+            "status_code": check.status_code,
+            "evidence": check.evidence,
+            "response_excerpt": check.response_text[:_PROOF_EXCERPT_CHARS],
+        }
+
+    return {
+        "proof_id": hashlib.sha256(digest_source.encode("utf-8", errors="replace")).hexdigest()[:12],
+        "proof_status": "PROVEN" if not missing else "UNPROVEN",
+        "missing": missing,
+        "vulnerability_type": finding.vulnerability_type,
+        "language": getattr(finding, "language", "python"),
+        "file": relative_file,
+        "line_number": finding.line_number,
+        "payload": payload,
+        "pre_patch": _phase(vulnerable_check),
+        "post_patch": _phase(patched_check),
+    }
 
 
 @dataclass(slots=True)
